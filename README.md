@@ -274,4 +274,3 @@ See [NOTICE](NOTICE) for attribution details.
 Francium's own source code is licensed under the **MIT License**. See [LICENSE](LICENSE).
 
 WebView2 Runtime is Microsoft software, not bundled with Francium. See [NOTICE](NOTICE).
-```
