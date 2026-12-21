@@ -49,6 +49,7 @@
   };
   shieldSettings.onclick = () => {
     closeShield();
+    post({ cmd: "overlay-open" });
     post({ cmd: "settings" });
   };
   document.addEventListener("pointerdown", event => {
@@ -135,7 +136,10 @@
     sidebar.setAttribute("aria-label", sidebar.title);
     sidebar.setAttribute("aria-pressed", String(Boolean(state.sidebar_pinned)));
     sidebar.innerHTML = "<svg aria-hidden=\"true\" viewBox=\"0 0 18 18\"><path d=\"M3 3.5h12v11H3zM7 3.5v11M9.5 6h3M9.5 9h3M9.5 12h2\"/></svg>";
-    sidebar.onclick = () => post({ cmd: "sidebar-toggle" });
+    sidebar.onclick = () => {
+      post({ cmd: "overlay-open" });
+      post({ cmd: "sidebar-toggle" });
+    };
     tabs.append(sidebar);
     bookmarkButton.setAttribute("aria-pressed", String(Boolean(state.bookmark_active)));
     readerButton.setAttribute("aria-pressed", String(Boolean(state.reader_mode)));
@@ -149,10 +153,14 @@
   document.getElementById("home").onclick = () => post({ cmd: "home" });
   settingsButton.onclick = () => {
     closeShield();
+    post({ cmd: "overlay-open" });
     post({ cmd: "settings" });
   };
   bookmarkButton.onclick = () => post({ cmd: "bookmark-toggle" });
-  libraryButton.onclick = () => post({ cmd: "library-open" });
+  libraryButton.onclick = () => {
+    post({ cmd: "overlay-open" });
+    post({ cmd: "library-open" });
+  };
   readerButton.onclick = () => post({ cmd: "reader-toggle" });
   focusButton.onclick = () => post({ cmd: "focus-toggle" });
   document.getElementById("devtools").onclick = () => post({ cmd: "devtools" });

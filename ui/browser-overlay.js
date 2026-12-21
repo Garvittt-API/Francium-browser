@@ -15,11 +15,14 @@
         button,input,select{font:inherit;color:inherit}
         button{cursor:pointer}
         button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid #ff5a36;outline-offset:2px}
-        #edge{position:fixed;inset:0 auto 0 0;width:7px;pointer-events:auto}
-        #drawer{position:fixed;inset:0 auto 0 0;width:284px;display:flex;flex-direction:column;
+        #edge{position:fixed;inset:72px auto 0 0;width:7px;pointer-events:auto}
+        #scrim{position:fixed;inset:72px 0 0;display:none;pointer-events:auto;z-index:1;
+          background:rgba(8,9,12,.55);backdrop-filter:blur(4px)}
+        :host([data-open="true"]) #scrim{display:block}
+        #drawer{position:fixed;inset:72px auto 0 0;width:284px;display:flex;flex-direction:column;
           color:#1a1d24;background:rgba(250,250,252,.97);border-right:1px solid #dfe1e6;
           box-shadow:8px 0 28px rgba(0,0,0,.16);transform:translateX(-101%);
-          transition:transform 150ms ease;pointer-events:auto}
+          transition:transform 150ms ease;pointer-events:auto;z-index:2}
         :host([data-dark="true"]) #drawer{color:#eceef2;background:rgba(30,31,35,.97);
           border-color:rgba(255,255,255,.09);box-shadow:8px 0 28px rgba(0,0,0,.42)}
         :host([data-open="true"]) #drawer,:host([data-hover="true"]) #drawer{transform:translateX(0)}
@@ -91,7 +94,7 @@
         .tags{display:flex;gap:6px;padding:0 12px 8px}
         .tags input{flex:1}
         .tags button{height:32px;padding:0 9px;border:0;border-radius:8px;background:#ff5a36;color:#fff}
-        #settings-layer{position:fixed;inset:0;display:none;place-items:center;padding:16px;
+        #settings-layer{position:fixed;inset:72px 0 0;display:none;place-items:center;padding:16px;
           z-index:4;pointer-events:auto;background:rgba(8,9,12,.55);backdrop-filter:blur(6px)}
         :host([data-mode="settings"]) #settings-layer{display:grid}
         :host([data-mode="settings"]) #drawer,:host([data-mode="settings"]) #edge{visibility:hidden}
@@ -133,6 +136,7 @@
         @media(prefers-reduced-motion:reduce){#settings-card{animation:none}}
         @media(prefers-reduced-motion:reduce){#drawer{transition:none}}
       </style>
+      <div id="scrim" aria-hidden="true"></div>
       <div id="edge" aria-hidden="true"></div>
       <aside id="drawer" aria-label="Francium browser panel">
         <div class="head">
@@ -219,6 +223,7 @@
     document.documentElement.append(host);
     const post = message => window.ipc?.postMessage(JSON.stringify(message));
     const edge = root.getElementById("edge");
+    const scrim = root.getElementById("scrim");
     const drawer = root.getElementById("drawer");
     const tabsNode = root.getElementById("tabs");
     const entriesNode = root.getElementById("entries");
@@ -238,11 +243,23 @@
         host.dataset.hover = String(value);
       }
     };
-    edge.addEventListener("pointerenter", () => setHover(true));
-    edge.addEventListener("pointerleave", () => setHover(false));
-    drawer.addEventListener("pointerleave", event => {
-      if (event.clientX > 12 && host.dataset.open !== "true") setHover(false);
+    edge.addEventListener("pointerenter", () => {
+      post({ cmd: "overlay-open" });
+      setHover(true);
     });
+    edge.addEventListener("pointerleave", () => {
+      setHover(false);
+      if (host.dataset.open !== "true" && host.dataset.mode === "") {
+        post({ cmd: "overlay-close" });
+      }
+    });
+    drawer.addEventListener("pointerleave", event => {
+      if (event.clientX > 12 && host.dataset.open !== "true") {
+        setHover(false);
+        if (host.dataset.mode === "") post({ cmd: "overlay-close" });
+      }
+    });
+    scrim.onclick = () => post({ cmd: "panel-close" });
 
     root.getElementById("pin").onclick = () => post({ cmd: "sidebar-pin" });
     root.getElementById("close").onclick = () => post({ cmd: "panel-close" });
@@ -508,7 +525,10 @@
       host.dataset.dark = String(event.matches);
     });
     window.addEventListener("keydown", event => {
-      if (event.key === "Escape" && host.dataset.open === "true") post({ cmd: "panel-close" });
+      if (event.key === "Escape" &&
+        (host.dataset.open === "true" || host.dataset.hover === "true")) {
+        post({ cmd: "panel-close" });
+      }
     });
     window.ipc?.postMessage(JSON.stringify({ cmd: "browser-overlay-ready" }));
   };

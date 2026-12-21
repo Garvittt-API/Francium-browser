@@ -115,6 +115,8 @@ pub struct Browser {
     web_context: WebContext,
     shell: WebView,
     shell_width: f64,
+    shell_height: f64,
+    overlay_open: bool,
     ui_ready: bool,
     compact_mode: bool,
     focus_mode: bool,
@@ -233,9 +235,10 @@ impl Browser {
 
         let ui_proxy = proxy.clone();
         let shell_width = ui::logical_width(window);
+        let shell_height = ui::TOOLBAR_HEIGHT;
         let shell = WebViewBuilder::new_with_web_context(&mut web_context)
             .with_html(&ui::toolbar_html())
-            .with_bounds(ui::shell_bounds(window))
+            .with_bounds(ui::shell_bounds(window, false))
             .with_devtools(true)
             .with_ipc_handler(move |request| {
                 let _ = ui_proxy.send_event(AppEvent::Ui(request.body().clone()));
@@ -256,6 +259,8 @@ impl Browser {
             web_context,
             shell,
             shell_width,
+            shell_height,
+            overlay_open: false,
             ui_ready: false,
             compact_mode: false,
             focus_mode: false,
@@ -429,11 +434,18 @@ impl Browser {
 
     pub fn resize(&mut self, window: &Window) -> Result<(), String> {
         let shell_width = ui::logical_width(window);
-        if self.shell_width != shell_width {
+        let shell_height = ui::logical_height(window);
+        let target_shell_height = if self.overlay_open {
+            shell_height
+        } else {
+            ui::TOOLBAR_HEIGHT
+        };
+        if self.shell_width != shell_width || self.shell_height != target_shell_height {
             self.shell
-                .set_bounds(ui::shell_bounds(window))
+                .set_bounds(ui::shell_bounds(window, self.overlay_open))
                 .map_err(display_error)?;
             self.shell_width = shell_width;
+            self.shell_height = target_shell_height;
         }
         let bounds = ui::bounds(window);
         for tab in &mut self.tabs {
@@ -490,16 +502,44 @@ impl Browser {
         self.save_groups()
     }
 
-    fn open_settings(&mut self) -> Result<(), String> {
+    fn open_overlay(&mut self, window: &Window) -> Result<(), String> {
+        if self.overlay_open {
+            return Ok(());
+        }
+        self.overlay_open = true;
+        self.shell
+            .set_bounds(ui::shell_bounds(window, true))
+            .map_err(display_error)?;
+        self.shell_width = ui::logical_width(window);
+        self.shell_height = ui::logical_height(window);
+        Ok(())
+    }
+
+    fn close_overlay(&mut self, window: &Window) -> Result<(), String> {
+        if !self.overlay_open {
+            return Ok(());
+        }
+        self.overlay_open = false;
+        self.shell
+            .set_bounds(ui::shell_bounds(window, false))
+            .map_err(display_error)?;
+        self.shell_width = ui::logical_width(window);
+        self.shell_height = ui::TOOLBAR_HEIGHT;
+        Ok(())
+    }
+
+    fn open_settings(&mut self, window: &Window) -> Result<(), String> {
+        self.open_overlay(window)?;
         self.panel_mode = "settings".to_string();
         self.sidebar_pinned = true;
         self.render()?;
         Ok(())
     }
 
-    fn close_settings(&mut self) -> Result<(), String> {
+    fn close_settings(&mut self, window: &Window) -> Result<(), String> {
         self.panel_mode.clear();
         self.sidebar_pinned = false;
+        self.close_overlay(window)?;
         self.render()?;
         Ok(())
     }
@@ -577,7 +617,7 @@ impl Browser {
                 | "home"
                 | "next"
         ) {
-            self.close_settings()?;
+            self.close_settings(window)?;
         }
         match command {
             "new" => self.new_tab(window)?,
@@ -602,9 +642,11 @@ impl Browser {
             "home" => self.home()?,
             "next" => self.next_tab()?,
             "devtools" => self.devtools(),
-            "settings" => self.open_settings()?,
-            "settings-close" => self.close_settings()?,
+            "settings" => self.open_settings(window)?,
+            "settings-close" => self.close_settings(window)?,
             "settings-ready" | "browser-overlay-ready" => {}
+            "overlay-open" => self.open_overlay(window)?,
+            "overlay-close" => self.close_overlay(window)?,
             "setting" => self.update_setting(&message["key"], &message["value"])?,
             "focus-toggle" => {
                 self.focus_mode = !self.focus_mode;
@@ -620,8 +662,11 @@ impl Browser {
                 } else {
                     String::new()
                 };
+                if !self.sidebar_pinned {
+                    self.close_overlay(window)?;
+                }
             }
-            "panel-close" => self.close_settings()?,
+            "panel-close" => self.close_settings(window)?,
             "library-open" => {
                 self.panel_mode = "library".to_string();
                 self.sidebar_pinned = true;
@@ -694,7 +739,7 @@ impl Browser {
                 self.remove_bookmark(url)?;
             }
             "focus" => {
-                self.close_settings()?;
+                self.close_settings(window)?;
                 self.focus_address()?;
             }
             "favicon" => {
@@ -783,7 +828,6 @@ impl Browser {
                 &self.settings,
                 self.fingerprint_seed,
             ))
-            .with_initialization_script(ui::browser_overlay_script())
             .with_initialization_script(ui::reader_script())
             .with_ipc_handler({
                 let proxy = self.proxy.clone();
@@ -1084,10 +1128,10 @@ impl Browser {
         let overlay = self.overlay_state_value(self.active_id);
         let overlay_script =
             format!("if(window.__franciumSetPanelState)window.__franciumSetPanelState({overlay});");
+        self.shell
+            .evaluate_script(&overlay_script)
+            .map_err(display_error)?;
         if let Some(webview) = &active.webview {
-            webview
-                .evaluate_script(&overlay_script)
-                .map_err(display_error)?;
             if active.is_new_tab {
                 let stats = self.session_privacy.value();
                 let stats_script =

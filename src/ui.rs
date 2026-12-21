@@ -10,6 +10,30 @@ pub struct ContentBounds {
     height: f64,
 }
 
+#[test]
+fn toolbar_bounds_switch_between_normal_and_full_overlay() {
+    let normal = toolbar_bounds(1200.0, 800.0, false);
+    let overlay = toolbar_bounds(1200.0, 800.0, true);
+    assert_eq!(
+        normal,
+        ViewBounds {
+            x: 0.0,
+            y: 0.0,
+            width: 1200.0,
+            height: 72.0
+        }
+    );
+    assert_eq!(
+        overlay,
+        ViewBounds {
+            x: 0.0,
+            y: 0.0,
+            width: 1200.0,
+            height: 800.0
+        }
+    );
+}
+
 impl ContentBounds {
     pub fn view_bounds(self) -> ViewBounds {
         ViewBounds {
@@ -70,15 +94,12 @@ const NEWTAB_LOGO_DATA_URI: &str = include_str!("../ui/logo-data-uri.txt");
 pub fn toolbar_html() -> String {
     TOOLBAR_TEMPLATE
         .replace("/* __TOOLBAR_STYLES__ */", TOOLBAR_STYLES)
+        .replace("// __BROWSER_OVERLAY_SCRIPT__", BROWSER_OVERLAY_SCRIPT)
         .replace("// __TOOLBAR_SCRIPT__", TOOLBAR_SCRIPT)
 }
 
 pub fn newtab_html() -> String {
     NEWTAB_TEMPLATE.replace("__LOGO_DATA_URI__", NEWTAB_LOGO_DATA_URI.trim())
-}
-
-pub fn browser_overlay_script() -> &'static str {
-    BROWSER_OVERLAY_SCRIPT
 }
 
 pub fn reader_script() -> &'static str {
@@ -109,11 +130,25 @@ pub fn logical_width(window: &Window) -> f64 {
         .round()
 }
 
-pub fn shell_bounds(window: &Window) -> Rect {
-    Rect {
-        position: tao::dpi::LogicalPosition::new(0.0, 0.0).into(),
-        size: LogicalSize::new(logical_width(window), TOOLBAR_HEIGHT).into(),
+pub fn logical_height(window: &Window) -> f64 {
+    window
+        .inner_size()
+        .to_logical::<f64>(window.scale_factor())
+        .height
+        .round()
+}
+
+pub fn toolbar_bounds(width: f64, height: f64, overlay_open: bool) -> ViewBounds {
+    ViewBounds {
+        x: 0.0,
+        y: 0.0,
+        width,
+        height: if overlay_open { height } else { TOOLBAR_HEIGHT },
     }
+}
+
+pub fn shell_bounds(window: &Window, overlay_open: bool) -> Rect {
+    toolbar_bounds(logical_width(window), logical_height(window), overlay_open).rect()
 }
 
 pub fn command(raw: &str) -> Option<Value> {
@@ -139,7 +174,7 @@ mod tests {
         assert!(newtab.contains("data:image/png;base64,"));
         assert!(!newtab.contains("__LOGO_DATA_URI__"));
         assert!(!toolbar_html().contains("ntp"));
-        assert!(browser_overlay_script().contains("strict_https"));
+        assert!(toolbar_html().contains("strict_https"));
     }
 
     #[test]
