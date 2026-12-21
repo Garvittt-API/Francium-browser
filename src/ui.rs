@@ -22,12 +22,21 @@ impl ContentBounds {
 const TOOLBAR_TEMPLATE: &str = include_str!("../ui/toolbar.html");
 const TOOLBAR_STYLES: &str = include_str!("../ui/styles.css");
 const TOOLBAR_SCRIPT: &str = include_str!("../ui/toolbar.js");
-pub const NEWTAB_HTML: &str = include_str!("../ui/newtab.html");
+const NEWTAB_TEMPLATE: &str = include_str!("../ui/newtab.html");
+const NEWTAB_LOGO_DATA_URI: &str = include_str!("../ui/logo-data-uri.txt");
 
 pub fn toolbar_html() -> String {
     TOOLBAR_TEMPLATE
         .replace("/* __TOOLBAR_STYLES__ */", TOOLBAR_STYLES)
         .replace("// __TOOLBAR_SCRIPT__", TOOLBAR_SCRIPT)
+}
+
+pub fn newtab_html() -> String {
+    NEWTAB_TEMPLATE.replace("__LOGO_DATA_URI__", NEWTAB_LOGO_DATA_URI.trim())
+}
+
+pub fn newtab_favicon() -> &'static str {
+    NEWTAB_LOGO_DATA_URI.trim()
 }
 
 pub fn bounds(window: &Window) -> ContentBounds {
@@ -75,7 +84,10 @@ mod tests {
     #[test]
     fn extracted_ui_assets_are_available() {
         assert!(toolbar_html().contains("--francium-accent"));
-        assert!(NEWTAB_HTML.contains("Francium"));
+        let newtab = newtab_html();
+        assert!(newtab.contains("Francium"));
+        assert!(newtab.contains("data:image/png;base64,"));
+        assert!(!newtab.contains("__LOGO_DATA_URI__"));
         assert!(!toolbar_html().contains("ntp"));
     }
 

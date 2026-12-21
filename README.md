@@ -2,6 +2,8 @@
 
 A minimal Windows browser built in Rust on WebView2
 
+![Francium logo](docs/logo.png)
+
 ![Francium screenshot](docs/screenshot.png)
 
 ## Why Francium

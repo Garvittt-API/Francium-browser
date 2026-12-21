@@ -274,7 +274,7 @@ impl Browser {
                 let _ = url_proxy.send_event(AppEvent::PageUrl(id, url));
             });
         let builder = if is_new_tab {
-            builder.with_html(ui::NEWTAB_HTML)
+            builder.with_html(ui::newtab_html())
         } else {
             builder.with_url(&url)
         };
@@ -286,7 +286,11 @@ impl Browser {
             id,
             title,
             url: if is_new_tab { String::new() } else { url },
-            favicon: String::new(),
+            favicon: if is_new_tab {
+                ui::newtab_favicon().to_string()
+            } else {
+                String::new()
+            },
             is_new_tab,
             bounds,
             webview,
@@ -350,13 +354,12 @@ impl Browser {
 
     fn home(&mut self) -> Result<(), String> {
         let tab = self.active_tab_mut()?;
-        tab.webview
-            .load_html(ui::NEWTAB_HTML)
-            .map_err(display_error)?;
+        let html = ui::newtab_html();
+        tab.webview.load_html(&html).map_err(display_error)?;
         tab.url.clear();
         tab.title = "New tab".to_string();
         tab.is_new_tab = true;
-        tab.favicon.clear();
+        tab.favicon = ui::newtab_favicon().to_string();
         Ok(())
     }
 
