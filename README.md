@@ -21,58 +21,103 @@
 
 ## Why Francium
 
-- Built in Rust with a native Windows window and Microsoft WebView2 for page rendering.
-- Keeps the browser UI compact: tabs, an address bar, and a clean New Tab page.
-- Includes local privacy tools such as ad and tracker blocking, fingerprint noise, bangs,
-  and HTTPS upgrades.
-- Open source under the MIT license, with no Francium telemetry or updater.
+- Native Windows browser written in Rust with tao and wry on Microsoft WebView2.
+- Minimal toolbar, compact tabs, fixed 72px chrome, and a clean New Tab page.
+- Privacy tools are local: !bangs, HTTPS handling, blocking, fingerprint noise,
+  and session shield statistics.
+- Low-RAM features include tab hibernation, a toolbar-hosted sidebar, and
+  split view without extra WebView2 processes.
+- Local-first organization with workspaces, groups, bookmarks, and history.
+- Open source under the MIT license with zero telemetry and no updater.
 
 ## Features
 
 **Navigation**
 
-- Tabs, a pill-shaped address bar, back, forward, reload, home, and session restore.
-- Shortcuts: Ctrl+T, Ctrl+W, Ctrl+L, Ctrl+Tab, Ctrl+R, Ctrl+Shift+R,
-  Alt+Left, Alt+Right, F5, F11, and F12.
+- One WebView2 per tab, flicker-free switching, session restore, and a fixed
+  72px toolbar.
+- Pill address bar, back, forward, reload, home, and New Tab.
+- Ctrl+T, Ctrl+W, Ctrl+L, Ctrl+Tab, Ctrl+R, Ctrl+Shift+R, Alt+Left,
+  Alt+Right, F5, F11, and F12 shortcuts.
 
 **Privacy**
 
-- Locally resolved bangs: `!w`, `!gh`, `!hn`, `!r`, `!yt`, `!ddg`, `!mdn`, `!so`, `!npm`,
-  `!crates`, and `!g`.
-- DuckDuckGo search fallback for ordinary search terms.
-- Best-effort ad and tracker blocking, cookie-banner hiding, and deterministic fingerprint noise.
-- HTTPS upgrade by default, with optional strict HTTPS blocking.
-- Local session totals and top blocked-domain statistics.
+- Local bangs: `!w`, `!gh`, `!hn`, `!r`, `!yt`, `!ddg`, `!mdn`, `!so`,
+  `!npm`, `!crates`, and `!g`.
+- DuckDuckGo fallback, bare-domain `https://` prefix, HTTPS upgrade, and
+  optional strict HTTPS block page.
+- Best-effort JS/DOM ad and tracker blocking and cookie-banner hiding.
+- Deterministic Canvas, Audio, `hardwareConcurrency`, and `deviceMemory`
+  noise. User-Agent and timezone are not spoofed.
+- Local shield statistics with no external stats service.
 
 **Performance**
 
-- Hibernates idle background tabs after 15 minutes by default. Choose 5, 15, 30 minutes, or never.
+- Background tab hibernation destroys idle WebView2 views and recreates the
+  URL when the tab is selected.
+- Choose 5, 15, 30 minutes, or never in settings.
+- No extra WebView2 process is created for sidebar, settings, or library UI.
 
-**Interface**
+**Tabs and UI**
 
-- Light and dark themes follow the Windows theme.
-- A vertical tab sidebar supports pinning, hover reveal, workspaces, tab groups,
-  and local tab filtering.
-- Split view places two tabs side by side with a draggable divider and persisted ratio.
-- Reader mode extracts article text into a lightweight local typography view.
-- Focus mode hides other tabs and the sidebar for a clean single-page view.
-- F11 toggles compact mode, hiding non-essential toolbar controls.
-- Minimal New Tab page with search and quick links.
-- The toolbar settings gear controls the privacy, HTTPS, and hibernation settings.
+- Vertical sidebar with pin, hover reveal, local tab filter, workspaces,
+  tab groups, and hibernated-tab state.
+- Split view with a draggable divider and persisted ratio.
+- Focus mode hides other tabs and the sidebar; F11 toggles compact mode.
+- Reader mode transforms a page locally with Ctrl+Shift+R.
+- Light/dark theme follows Windows appearance.
 
-**Local organization**
+**Local tools**
 
-- Save bookmarks with optional tags and search them locally.
-- Search the capped local visit history without a server or remote lookup.
-- Workspaces and tab groups persist in `%LOCALAPPDATA%\Francium\groups.json`.
-- Sleep a tab, other tabs, or a complete workspace through the existing hibernation
-  mechanism.
+- Bookmarks with optional tags and client-side search.
+- Capped local history with client-side full-text search.
+- Workspaces, groups, bookmarks, history, session, and settings stored as
+  local JSON files under `%LOCALAPPDATA%\Francium`.
+
+## Download
+
+### Windows installer
+
+Download `Francium-Setup-v<VERSION>-win-x64.exe` from the
+[GitHub Releases page](https://github.com/Garvittt-API/Francium-browser/releases),
+run it, and launch Francium. The installer is per-user and does not require
+administrator access.
+
+### Portable zip
+
+Download `Francium-v<VERSION>-win-x64.zip`, extract it, and run `Francium.exe`.
+
+Francium requires Windows 11 and the Microsoft WebView2 runtime. Windows 11
+includes WebView2.
+
+## Build from source
+
+Requires Windows 11 and Rust 1.85 or newer because the project uses edition 2024.
+
+```powershell
+git clone https://github.com/Garvittt-API/Francium-browser.git
+cd Francium-browser
+.\build.ps1
+cargo test
+cargo fmt --check
+```
+
+The build produces `Francium.exe` in the repository root.
+The current source suite contains 17 Rust tests.
+
+To build the Windows installer, install Inno Setup 6 and run:
+
+```powershell
+.\scripts\build-installer.ps1
+```
+
+The setup file is written to `dist\Francium-Setup-v0.1.0-win-x64.exe`.
 
 ## Privacy & features
 
-All privacy features are local. No telemetry, no background network requests, no remote rule
-downloads. Every setting is toggleable from the toolbar settings gear or by editing
-%LOCALAPPDATA%\Francium\settings.json.
+All privacy features are local. No telemetry, no background network requests,
+and no remote rule downloads. Every setting is toggleable from the toolbar
+settings gear or by editing `%LOCALAPPDATA%\Francium\settings.json`.
 
 | Setting | Default | What it does |
 |---|---:|---|
@@ -82,38 +127,23 @@ downloads. Every setting is toggleable from the toolbar settings gear or by edit
 | `tab_hibernate_minutes` | 15 | Background tabs idle longer than this are hibernated (reloads URL on wake). Options: 5 / 15 / 30 / never. |
 | `strict_https` | false | If true, blocks http:// navigation with a local block page instead of loading. |
 
-Changing a setting takes effect on the next page load; the JSON file is written automatically.
-
-## Download / Build
-
-### Use a release
-
-Download the latest zip from the [GitHub Releases page](https://github.com/Garvittt-API/Francium-browser/releases/latest),
-extract it, and run `Francium.exe`. Windows 11 includes the WebView2 runtime. No installer is needed.
-
-### Build from source
-
-Requires Windows 11 and Rust 1.85 or newer (the project uses Rust edition 2024).
-
-```powershell
-git clone https://github.com/Garvittt-API/Francium-browser.git
-cd Francium-browser
-.\build.ps1
-```
-
-The build produces `Francium.exe` in the repository root. Run `cargo test` and
-`cargo fmt --check` to verify the source.
+Changing a setting takes effect on the next page load; the JSON file is written
+automatically.
 
 ## Architecture
 
-Francium uses Rust with tao for its native Windows window and wry for WebView2. WebView2 is
-Microsoft's Chromium-based rendering runtime and is pre-installed on Windows 11. Each live tab
-uses its own WebView2; hibernated tabs recreate their view when selected.
+Francium uses Rust, tao, and wry for a native Windows window and Microsoft
+WebView2. One WebView2 renders each live tab. The fixed toolbar is a separate
+HTML/CSS/JS WebView2 embedded with `include_str!`.
 
-The fixed 72-pixel toolbar and New Tab interface are HTML, CSS, and JavaScript embedded with
-`include_str!`. Lightweight sidebar, settings, split, reader, bookmark, history, and workspace
-interfaces run inside the existing toolbar or active content WebView2. Rust and the UI communicate
-through wry's IPC handler for tabs, address-bar navigation, shield statistics, and local data.
+Sidebar, settings, bookmarks/history, workspaces, and context menus are rendered
+inside the existing toolbar WebView2. When an overlay opens, that toolbar
+WebView2 expands to the full client area while its top bar remains fixed at
+72px. Content WebViews remain page-only; reader mode is the sole content-page
+injection.
+
+Rust and the toolbar communicate through wry IPC. Tabs, settings, workspaces,
+groups, bookmarks, history, and session state use local JSON files.
 
 ## Keyboard shortcuts
 
@@ -133,28 +163,33 @@ through wry's IPC handler for tabs, address-bar navigation, shield statistics, a
 
 ## Known limitations
 
-- Chromium extensions are not supported; WebView2 does not expose Chrome extension APIs.
-- Widevine is not bundled. DRM playback depends on the installed WebView2 runtime.
-- Passkeys and WebAuthn depend on the installed WebView2 runtime and Windows.
-- Ad and tracker blocking is best-effort JavaScript and DOM handling, not a native network filter;
-  some requests may bypass it.
-- Fingerprint noise covers selected APIs only and does not spoof the User-Agent or timezone.
-- Tab hibernation reloads the URL on wake, losing page state and that WebView's in-page history.
-- Split view requires two tabs in the same workspace and does not create a separate WebView process.
-- Reader mode is a local DOM transformation and may not extract every article layout.
-- Francium has no password manager or sync service.
+- No Chromium extensions; WebView2 does not expose Chrome extension APIs.
+- No bundled Widevine or DRM playback; playback depends on the installed
+  WebView2 runtime.
+- Passkeys and WebAuthn depend on the installed WebView2 runtime.
+- Ad/tracker blocking is best-effort JS/DOM handling, not a native network
+  filter; some requests may bypass it.
+- Fingerprint noise covers selected APIs only and does not spoof User-Agent
+  or timezone.
+- Tab hibernation reloads the URL on wake, losing page state and that WebView's
+  in-page history.
+- No password manager and no sync.
+- The installer is unsigned. Windows SmartScreen may show a warning until a
+  code-signing certificate is used.
 
 ## Credits
 
-- [Helium](https://github.com/imputnet/helium) for UI inspiration and feature research.
-- The [wry](https://github.com/tauri-apps/wry) and [tao](https://github.com/tauri-apps/tao) crates.
+- [Helium](https://github.com/imputnet/helium) for UI inspiration and feature
+  research.
+- [wry](https://github.com/tauri-apps/wry) and
+  [tao](https://github.com/tauri-apps/tao) crates.
 - Microsoft WebView2.
 
-Francium is an independent project and does not include Helium or Chromium source.
+Francium is independent and does not include Helium or Chromium source.
 
 ## License
 
-Francium is licensed under the MIT license; see [LICENSE](LICENSE). WebView2 is Microsoft's
-runtime; see [NOTICE](NOTICE).
+Francium is licensed under the MIT license; see [LICENSE](LICENSE). WebView2 is
+Microsoft's runtime; see [NOTICE](NOTICE).
 
 Built by Francium contributors.

@@ -7,23 +7,23 @@ if ($cargoText -notmatch '(?m)^version\s*=\s*"([^"]+)"') {
     throw 'Cargo.toml package version was not found.'
 }
 $version = $Matches[1]
-$name = "Francium-v$version-win-x64"
 $dist = Join-Path $root 'dist'
+$name = "Francium-v$version-win-x64"
 $package = Join-Path $dist $name
 $zipPath = Join-Path $dist "$name.zip"
-
-& cargo test --manifest-path $cargoToml
-if ($LASTEXITCODE -ne 0) {
-    throw "cargo test failed with exit code $LASTEXITCODE"
-}
-& (Join-Path $root 'build.ps1')
-if (-not $?) {
-    throw 'build.ps1 failed.'
-}
+$setupPath = Join-Path $dist "Francium-Setup-v$version-win-x64.exe"
 
 if (Test-Path -LiteralPath $dist) {
     Remove-Item -LiteralPath $dist -Recurse -Force
 }
+& (Join-Path $root 'scripts\build-installer.ps1')
+if (-not $?) {
+    throw 'build-installer.ps1 failed.'
+}
+if (-not (Test-Path -LiteralPath $setupPath -PathType Leaf)) {
+    throw "Installer output was not found: $setupPath"
+}
+
 New-Item -ItemType Directory -Path (Join-Path $package 'docs') -Force | Out-Null
 foreach ($file in @('Francium.exe', 'README.md', 'LICENSE', 'NOTICE')) {
     $source = Join-Path $root $file
@@ -70,3 +70,9 @@ try {
 }
 
 Write-Output "Package created: $zipPath"
+$zipHash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash
+$setupHash = (Get-FileHash -LiteralPath $setupPath -Algorithm SHA256).Hash
+Write-Output "Portable zip size: $((Get-Item -LiteralPath $zipPath).Length) bytes"
+Write-Output "Portable zip SHA-256: $zipHash"
+Write-Output "Installer size: $((Get-Item -LiteralPath $setupPath).Length) bytes"
+Write-Output "Installer SHA-256: $setupHash"

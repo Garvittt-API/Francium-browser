@@ -5,6 +5,8 @@
 *.exp
 /dist/
 /build/
+*.iss~
+*.tmp
 .vscode/
 .idea/
 *.log
