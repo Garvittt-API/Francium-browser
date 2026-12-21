@@ -24,12 +24,9 @@ fn main() {
         );
     }
 
-    let icon_path = icon_path
-        .to_str()
-        .expect("project path must be valid UTF-8 for the resource compiler");
     let mut resource = winresource::WindowsResource::new();
     resource
-        .set_icon(icon_path)
+        .set_icon("assets/icon.ico")
         .set("FileDescription", "Francium Browser")
         .set("ProductName", "Francium")
         .set("InternalName", "Francium")
