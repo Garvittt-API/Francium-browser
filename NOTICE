@@ -1,0 +1,7 @@
+Francium is MIT-licensed.
+
+It runs on Microsoft Edge WebView2 Runtime, which is provided by Microsoft and subject to Microsoft's license terms. WebView2 is not bundled with Francium; Windows 11 ships it.
+
+Francium's UI was inspired by Helium (https://github.com/imputnet/helium, GPL-3.0). No Helium source code is included.
+
+The tools/legacy-launcher/ folder contains archived code that is also MIT-licensed.

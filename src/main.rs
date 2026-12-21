@@ -1,0 +1,144 @@
+#![windows_subsystem = "windows"]
+
+mod browser;
+mod icon;
+mod ui;
+
+use std::env;
+use std::path::PathBuf;
+
+use browser::{AppEvent, Browser};
+use tao::dpi::LogicalSize;
+use tao::event::{ElementState, Event, WindowEvent};
+use tao::event_loop::{ControlFlow, EventLoopBuilder};
+use tao::keyboard::{KeyCode, ModifiersState};
+use tao::window::WindowBuilder;
+
+const MB_OK: u32 = 0;
+const MB_ICONERROR: u32 = 0x10;
+
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn MessageBoxW(window: isize, text: *const u16, title: *const u16, kind: u32) -> i32;
+}
+
+fn main() {
+    if let Err(error) = run() {
+        show_error(&error);
+    }
+}
+
+fn run() -> Result<(), String> {
+    let app_data = env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .ok_or_else(|| "The local application-data directory is unavailable.".to_string())?
+        .join("Francium");
+    let event_loop = EventLoopBuilder::<AppEvent>::with_user_event().build();
+    let window = WindowBuilder::new()
+        .with_title("Francium")
+        .with_inner_size(LogicalSize::new(1200.0, 800.0))
+        .with_min_inner_size(LogicalSize::new(600.0, 400.0))
+        .with_window_icon(icon::window_icon())
+        .build(&event_loop)
+        .map_err(|error| format!("Cannot create the browser window: {error}"))?;
+
+    let proxy = event_loop.create_proxy();
+    let mut browser = Browser::new(&window, proxy, app_data)?;
+    let mut modifiers = ModifiersState::default();
+
+    event_loop.run(move |event, _, control_flow| {
+        *control_flow = ControlFlow::Wait;
+        match event {
+            Event::UserEvent(message) => {
+                if let Err(error) = browser.handle_event(message, &window) {
+                    show_error(&error);
+                }
+            }
+            Event::WindowEvent {
+                event: WindowEvent::CloseRequested,
+                ..
+            } => {
+                if let Err(error) = browser.save_session() {
+                    show_error(&error);
+                }
+                std::process::exit(0);
+            }
+            Event::WindowEvent {
+                event: WindowEvent::Resized(_),
+                ..
+            } => {
+                if let Err(error) = browser.resize(&window) {
+                    show_error(&error);
+                }
+            }
+            Event::WindowEvent {
+                event: WindowEvent::ModifiersChanged(state),
+                ..
+            } => modifiers = state,
+            Event::WindowEvent {
+                event: WindowEvent::KeyboardInput { event, .. },
+                ..
+            } if event.state == ElementState::Pressed => {
+                if let Some(command) = keyboard_command(event.physical_key, modifiers) {
+                    if let Err(error) = browser.hotkey(command, &window) {
+                        show_error(&error);
+                    }
+                }
+            }
+            _ => {}
+        }
+    });
+}
+
+fn keyboard_command(key: KeyCode, modifiers: ModifiersState) -> Option<&'static str> {
+    let control = modifiers.control_key();
+    let alt = modifiers.alt_key();
+    match (control, alt, key) {
+        (true, false, KeyCode::KeyT) => Some("new"),
+        (true, false, KeyCode::KeyW) => Some("close-active"),
+        (true, false, KeyCode::KeyL) => Some("focus"),
+        (true, false, KeyCode::Tab) => Some("next"),
+        (true, false, KeyCode::KeyR) => Some("reload"),
+        (false, true, KeyCode::ArrowLeft) => Some("back"),
+        (false, true, KeyCode::ArrowRight) => Some("forward"),
+        (false, false, KeyCode::F5) => Some("reload"),
+        (false, false, KeyCode::F12) => Some("devtools"),
+        _ => None,
+    }
+}
+
+fn show_error(message: &str) {
+    let title: Vec<u16> = "Francium".encode_utf16().chain(Some(0)).collect();
+    let text: Vec<u16> = message.encode_utf16().chain(Some(0)).collect();
+    unsafe {
+        MessageBoxW(0, text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maps_requested_keyboard_shortcuts() {
+        let control = ModifiersState::CONTROL;
+        let alt = ModifiersState::ALT;
+        assert_eq!(keyboard_command(KeyCode::KeyT, control), Some("new"));
+        assert_eq!(
+            keyboard_command(KeyCode::KeyW, control),
+            Some("close-active")
+        );
+        assert_eq!(keyboard_command(KeyCode::KeyL, control), Some("focus"));
+        assert_eq!(keyboard_command(KeyCode::Tab, control), Some("next"));
+        assert_eq!(keyboard_command(KeyCode::ArrowLeft, alt), Some("back"));
+        assert_eq!(keyboard_command(KeyCode::ArrowRight, alt), Some("forward"));
+        assert_eq!(
+            keyboard_command(KeyCode::F5, ModifiersState::empty()),
+            Some("reload")
+        );
+        assert_eq!(
+            keyboard_command(KeyCode::F12, ModifiersState::empty()),
+            Some("devtools")
+        );
+    }
+}

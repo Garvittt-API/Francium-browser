@@ -1,0 +1,7 @@
+# Safe defaults selected by the user; benchmark justification is pending.
+--disable-background-networking
+--disable-component-update
+--disable-breakpad
+--no-pings
+--disable-features=BackForwardCache
+--disable-features=SpareRendererForSitePerProcess

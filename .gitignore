@@ -1,0 +1,11 @@
+/target/
+*.exe
+*.pdb
+*.lib
+*.exp
+/dist/
+/build/
+.vscode/
+.idea/
+*.log
+/tools/legacy-launcher/target/
