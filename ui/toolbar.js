@@ -9,6 +9,9 @@
   const shieldTrackers = document.getElementById("shield-trackers");
   const shieldAds = document.getElementById("shield-ads");
   const shieldBanners = document.getElementById("shield-banners");
+  const shieldStatus = document.getElementById("shield-status");
+  const shieldStatusDot = document.getElementById("shield-status-dot");
+  const shieldSettings = document.getElementById("shield-settings");
   let latestState = null;
 
   const applyTheme = () => {
@@ -18,24 +21,35 @@
   applyTheme();
   window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyTheme);
 
-  const updateShield = stats => {
+  const closeShield = () => {
+    shieldPopover.hidden = true;
+    shield.setAttribute("aria-expanded", "false");
+  };
+  const updateShield = (stats, active) => {
     const trackers = stats?.trackers || 0;
     const ads = stats?.ads || 0;
     const banners = stats?.banners || 0;
+    const total = trackers + ads + banners;
     shieldTrackers.textContent = trackers;
     shieldAds.textContent = ads;
     shieldBanners.textContent = banners;
-    shieldCount.textContent = trackers + ads + banners;
+    shieldCount.textContent = total;
+    shieldCount.hidden = total === 0;
+    shieldStatus.textContent = active ? "Active" : "Paused";
+    shieldStatusDot.classList.toggle("paused", !active);
   };
   shield.onclick = () => {
     const open = shieldPopover.hidden;
     shieldPopover.hidden = !open;
     shield.setAttribute("aria-expanded", String(open));
   };
+  shieldSettings.onclick = () => {
+    closeShield();
+    post({ cmd: "settings" });
+  };
   document.addEventListener("pointerdown", event => {
     if (!shield.contains(event.target) && !shieldPopover.contains(event.target)) {
-      shieldPopover.hidden = true;
-      shield.setAttribute("aria-expanded", "false");
+      closeShield();
     }
   });
 
@@ -44,10 +58,9 @@
     const compactMode = Boolean(state.compact_mode);
     document.body.classList.toggle("compact-mode", compactMode);
     if (compactMode) {
-      shieldPopover.hidden = true;
-      shield.setAttribute("aria-expanded", "false");
+      closeShield();
     }
-    updateShield(state.privacy);
+    updateShield(state.privacy, state.shield_active);
     tabs.replaceChildren();
     for (const tab of state.tabs) {
       const item = document.createElement("div");
@@ -104,7 +117,10 @@
   document.getElementById("forward").onclick = () => post({ cmd: "forward" });
   document.getElementById("reload").onclick = () => post({ cmd: "reload" });
   document.getElementById("home").onclick = () => post({ cmd: "home" });
-  settingsButton.onclick = () => post({ cmd: "settings" });
+  settingsButton.onclick = () => {
+    closeShield();
+    post({ cmd: "settings" });
+  };
   document.getElementById("devtools").onclick = () => post({ cmd: "devtools" });
 
   address.addEventListener("keydown", event => {

@@ -10,7 +10,7 @@
     :root[data-theme="dark"] { --bg:#1f1f22; --surface:#2a2a2e; --text:#e8e8ea; --border:#3a3a3f; --accent:#6aa0ff; }
     * { box-sizing:border-box; }
     body { margin:0; min-height:100vh; display:grid; place-items:center; background:var(--bg); color:var(--text);
-      font-family:-apple-system,"Segoe UI",system-ui,sans-serif; }
+      font-family:"Segoe UI",system-ui,sans-serif; }
     main { width:min(520px,calc(100% - 40px)); display:grid; justify-items:center; gap:22px; transform:translateY(-3vh); }
     .brand { display:grid; justify-items:center; gap:8px; }
     .brand-mark { width:40px; height:40px; object-fit:contain; }
@@ -25,11 +25,16 @@
       font-size:13px; transition:transform 80ms,background 80ms; }
     .link:hover { background:color-mix(in srgb,var(--surface) 92%,var(--accent)); transform:translateY(-1px); }
     .mark { width:18px; height:18px; display:grid; place-items:center; border-radius:5px; background:var(--accent); color:white; font-weight:700; }
-    .session-stats { width:100%; margin-top:-12px; color:color-mix(in srgb,var(--text) 58%,transparent); text-align:center; font-size:12px; }
-    .session-stats p { margin:0; }
-    .session-stats details { margin-top:5px; }
+    .session-stats { width:100%; margin-top:-12px; display:grid; justify-items:center; gap:5px;
+      color:color-mix(in srgb,var(--text) 58%,transparent); text-align:center; font-size:12px; }
+    .session-chip { display:inline-flex; align-items:center; gap:7px; padding:6px 11px; border:1px solid var(--border);
+      border-radius:999px; background:var(--surface); color:var(--text); font-size:11px; font-variant-numeric:tabular-nums; }
+    .session-chip svg { width:14px; height:14px; fill:none; stroke:var(--accent); stroke-width:1.6;
+      stroke-linecap:round; stroke-linejoin:round; }
+    .session-stats details { font-size:11px; }
     .session-stats summary { cursor:pointer; }
     .session-stats ol { margin:5px auto 0; padding-left:20px; width:max-content; text-align:left; color:var(--text); }
+    input:focus-visible,a:focus-visible,summary:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
   </style>
 </head>
 <body>
@@ -46,7 +51,10 @@
       <a class="link" href="https://developer.mozilla.org/"><span class="mark">M</span><span>MDN</span></a>
     </nav>
     <section class="session-stats" aria-label="Session privacy statistics">
-      <p id="session-summary">Session blocked: 0 trackers · 0 ads · 0 banners</p>
+      <div class="session-chip">
+        <svg aria-hidden="true" viewBox="0 0 18 18"><path d="M9 1.5 15.5 4v4.8c0 3.2-2.2 6.1-6.5 7.7-4.3-1.6-6.5-4.5-6.5-7.7V4L9 1.5Z"/></svg>
+        <span id="session-summary">Session blocked: 0 trackers · 0 ads · 0 banners</span>
+      </div>
       <details>
         <summary>Top blocked domains</summary>
         <ol id="blocked-domains"><li>No blocked requests yet.</li></ol>

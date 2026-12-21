@@ -783,6 +783,7 @@ impl Browser {
             "active": self.active_id,
             "url": active.url,
             "privacy": self.session_privacy.value(),
+            "shield_active": self.settings.block_ads_trackers,
             "compact_mode": self.compact_mode,
             "tabs": self.tabs.iter().map(|tab| {
                 json!({

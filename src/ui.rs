@@ -72,18 +72,7 @@ pub fn shell_bounds(window: &Window) -> Rect {
 }
 
 pub fn settings_bounds(window: &Window) -> Rect {
-    let size = window.inner_size().to_logical::<f64>(window.scale_factor());
-    let content_height = (size.height - TOOLBAR_HEIGHT).max(0.0);
-    let width = (size.width - 32.0).clamp(0.0, 480.0);
-    let height = (content_height - 32.0).clamp(0.0, 480.0);
-    Rect {
-        position: tao::dpi::LogicalPosition::new(
-            (size.width - width) / 2.0,
-            TOOLBAR_HEIGHT + (content_height - height) / 2.0,
-        )
-        .into(),
-        size: LogicalSize::new(width, height).into(),
-    }
+    bounds(window).rect()
 }
 
 pub fn command(raw: &str) -> Option<Value> {
