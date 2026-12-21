@@ -275,15 +275,3 @@ Francium's own source code is licensed under the **MIT License**. See [LICENSE](
 
 WebView2 Runtime is Microsoft software, not bundled with Francium. See [NOTICE](NOTICE).
 ```
-
-### When you add the screenshot later
-
-Save it to `docs/screenshot.png`, then uncomment those two lines near the top:
-
-```html
-<div align="center">
-  <img src="docs/screenshot.png" alt="Francium Browser Screenshot" width="900" />
-  <br />
-  <sub>Francium on Windows 11 — compact toolbar, vertical sidebar, shield stats, and dark theme.</sub>
-</div>
-```
