@@ -2,6 +2,13 @@
   const post = message => window.ipc.postMessage(JSON.stringify(message));
   const address = document.getElementById("address");
   const tabs = document.getElementById("tabs");
+  const settingsButton = document.getElementById("settings");
+  const shield = document.getElementById("shield");
+  const shieldCount = document.getElementById("shield-count");
+  const shieldPopover = document.getElementById("shield-popover");
+  const shieldTrackers = document.getElementById("shield-trackers");
+  const shieldAds = document.getElementById("shield-ads");
+  const shieldBanners = document.getElementById("shield-banners");
   let latestState = null;
 
   const applyTheme = () => {
@@ -11,12 +18,42 @@
   applyTheme();
   window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyTheme);
 
+  const updateShield = stats => {
+    const trackers = stats?.trackers || 0;
+    const ads = stats?.ads || 0;
+    const banners = stats?.banners || 0;
+    shieldTrackers.textContent = trackers;
+    shieldAds.textContent = ads;
+    shieldBanners.textContent = banners;
+    shieldCount.textContent = trackers + ads + banners;
+  };
+  shield.onclick = () => {
+    const open = shieldPopover.hidden;
+    shieldPopover.hidden = !open;
+    shield.setAttribute("aria-expanded", String(open));
+  };
+  document.addEventListener("pointerdown", event => {
+    if (!shield.contains(event.target) && !shieldPopover.contains(event.target)) {
+      shieldPopover.hidden = true;
+      shield.setAttribute("aria-expanded", "false");
+    }
+  });
+
   window.updateState = state => {
     latestState = state;
+    const compactMode = Boolean(state.compact_mode);
+    document.body.classList.toggle("compact-mode", compactMode);
+    if (compactMode) {
+      shieldPopover.hidden = true;
+      shield.setAttribute("aria-expanded", "false");
+    }
+    updateShield(state.privacy);
     tabs.replaceChildren();
     for (const tab of state.tabs) {
       const item = document.createElement("div");
-      item.className = "tab" + (tab.id === state.active ? " active" : "");
+      item.className = "tab" + (tab.id === state.active ? " active" : "") +
+        (tab.hibernated ? " hibernated" : "");
+      if (tab.hibernated) item.title = "Hibernated tab";
       item.setAttribute("role", "tab");
       item.setAttribute("aria-selected", tab.id === state.active ? "true" : "false");
 
@@ -67,6 +104,7 @@
   document.getElementById("forward").onclick = () => post({ cmd: "forward" });
   document.getElementById("reload").onclick = () => post({ cmd: "reload" });
   document.getElementById("home").onclick = () => post({ cmd: "home" });
+  settingsButton.onclick = () => post({ cmd: "settings" });
   document.getElementById("devtools").onclick = () => post({ cmd: "devtools" });
 
   address.addEventListener("keydown", event => {

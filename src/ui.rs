@@ -23,6 +23,7 @@ const TOOLBAR_TEMPLATE: &str = include_str!("../ui/toolbar.html");
 const TOOLBAR_STYLES: &str = include_str!("../ui/styles.css");
 const TOOLBAR_SCRIPT: &str = include_str!("../ui/toolbar.js");
 const NEWTAB_TEMPLATE: &str = include_str!("../ui/newtab.html");
+const SETTINGS_TEMPLATE: &str = include_str!("../ui/settings.html");
 const NEWTAB_LOGO_DATA_URI: &str = include_str!("../ui/logo-data-uri.txt");
 
 pub fn toolbar_html() -> String {
@@ -33,6 +34,10 @@ pub fn toolbar_html() -> String {
 
 pub fn newtab_html() -> String {
     NEWTAB_TEMPLATE.replace("__LOGO_DATA_URI__", NEWTAB_LOGO_DATA_URI.trim())
+}
+
+pub fn settings_html() -> &'static str {
+    SETTINGS_TEMPLATE
 }
 
 pub fn newtab_favicon() -> &'static str {
@@ -66,6 +71,21 @@ pub fn shell_bounds(window: &Window) -> Rect {
     }
 }
 
+pub fn settings_bounds(window: &Window) -> Rect {
+    let size = window.inner_size().to_logical::<f64>(window.scale_factor());
+    let content_height = (size.height - TOOLBAR_HEIGHT).max(0.0);
+    let width = (size.width - 32.0).clamp(0.0, 480.0);
+    let height = (content_height - 32.0).clamp(0.0, 480.0);
+    Rect {
+        position: tao::dpi::LogicalPosition::new(
+            (size.width - width) / 2.0,
+            TOOLBAR_HEIGHT + (content_height - height) / 2.0,
+        )
+        .into(),
+        size: LogicalSize::new(width, height).into(),
+    }
+}
+
 pub fn command(raw: &str) -> Option<Value> {
     serde_json::from_str(raw).ok()
 }
@@ -89,6 +109,7 @@ mod tests {
         assert!(newtab.contains("data:image/png;base64,"));
         assert!(!newtab.contains("__LOGO_DATA_URI__"));
         assert!(!toolbar_html().contains("ntp"));
+        assert!(settings_html().contains("strict_https"));
     }
 
     #[test]

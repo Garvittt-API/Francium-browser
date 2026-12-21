@@ -2,6 +2,7 @@
 <html>
 <head>
   <meta charset="utf-8">
+  <title>New tab - Francium</title>
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <link rel="icon" type="image/png" href="__LOGO_DATA_URI__">
   <style>
@@ -24,6 +25,11 @@
       font-size:13px; transition:transform 80ms,background 80ms; }
     .link:hover { background:color-mix(in srgb,var(--surface) 92%,var(--accent)); transform:translateY(-1px); }
     .mark { width:18px; height:18px; display:grid; place-items:center; border-radius:5px; background:var(--accent); color:white; font-weight:700; }
+    .session-stats { width:100%; margin-top:-12px; color:color-mix(in srgb,var(--text) 58%,transparent); text-align:center; font-size:12px; }
+    .session-stats p { margin:0; }
+    .session-stats details { margin-top:5px; }
+    .session-stats summary { cursor:pointer; }
+    .session-stats ol { margin:5px auto 0; padding-left:20px; width:max-content; text-align:left; color:var(--text); }
   </style>
 </head>
 <body>
@@ -39,6 +45,13 @@
       <a class="link" href="https://news.ycombinator.com/"><span class="mark">Y</span><span>HN</span></a>
       <a class="link" href="https://developer.mozilla.org/"><span class="mark">M</span><span>MDN</span></a>
     </nav>
+    <section class="session-stats" aria-label="Session privacy statistics">
+      <p id="session-summary">Session blocked: 0 trackers · 0 ads · 0 banners</p>
+      <details>
+        <summary>Top blocked domains</summary>
+        <ol id="blocked-domains"><li>No blocked requests yet.</li></ol>
+      </details>
+    </section>
   </main>
   <script>
     (() => {
@@ -54,6 +67,23 @@
           window.ipc.postMessage(JSON.stringify({ cmd:"navigate", value:search.value }));
         }
       });
+      window.updateSessionStats = stats => {
+        document.getElementById("session-summary").textContent =
+          `Session blocked: ${stats.trackers} trackers · ${stats.ads} ads · ${stats.banners} banners`;
+        const domains = document.getElementById("blocked-domains");
+        domains.replaceChildren();
+        if (!stats.domains.length) {
+          const item = document.createElement("li");
+          item.textContent = "No blocked requests yet.";
+          domains.append(item);
+          return;
+        }
+        for (const entry of stats.domains) {
+          const item = document.createElement("li");
+          item.textContent = `${entry.domain} · ${entry.count}`;
+          domains.append(item);
+        }
+      };
     })();
   </script>
 </body>

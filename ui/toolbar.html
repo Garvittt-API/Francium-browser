@@ -16,9 +16,17 @@
       <button class="navbtn" id="reload" title="Reload" aria-label="Reload"><span aria-hidden="true">⟳</span></button>
       <button class="navbtn" id="home" title="Home" aria-label="Home"><span aria-hidden="true">⌂</span></button>
       <input id="address" autocomplete="off" spellcheck="false" readonly placeholder="Search or enter an address">
+      <button class="navbtn shield" id="shield" title="Privacy shield" aria-label="Privacy shield" aria-expanded="false">
+        <span aria-hidden="true">◈</span><small id="shield-count">0</small>
+      </button>
+      <button class="navbtn" id="settings" title="Settings" aria-label="Settings"><span aria-hidden="true">⚙</span></button>
       <button class="navbtn devtools" id="devtools" title="Developer tools" aria-label="Developer tools"><span aria-hidden="true">›_‹</span></button>
     </div>
   </header>
+  <section id="shield-popover" hidden role="dialog" aria-label="Privacy shield statistics">
+    <strong>Shield:</strong>
+    <span><span id="shield-trackers">0</span> trackers · <span id="shield-ads">0</span> ads · <span id="shield-banners">0</span> banners</span>
+  </section>
   <script>
 // __TOOLBAR_SCRIPT__
   </script>

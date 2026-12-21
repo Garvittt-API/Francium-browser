@@ -6,10 +6,11 @@ mod ui;
 
 use std::env;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use browser::{AppEvent, Browser};
 use tao::dpi::LogicalSize;
-use tao::event::{ElementState, Event, WindowEvent};
+use tao::event::{ElementState, Event, StartCause, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
 use tao::keyboard::{KeyCode, ModifiersState};
 use tao::window::WindowBuilder;
@@ -45,10 +46,18 @@ fn run() -> Result<(), String> {
     let proxy = event_loop.create_proxy();
     let mut browser = Browser::new(&window, proxy, app_data)?;
     let mut modifiers = ModifiersState::default();
+    let mut next_hibernate = Instant::now() + Duration::from_secs(60);
 
     event_loop.run(move |event, _, control_flow| {
-        *control_flow = ControlFlow::Wait;
+        *control_flow = ControlFlow::WaitUntil(next_hibernate);
         match event {
+            Event::NewEvents(StartCause::ResumeTimeReached { .. }) => {
+                if let Err(error) = browser.hibernate_idle_tabs() {
+                    show_error(&error);
+                }
+                next_hibernate = Instant::now() + Duration::from_secs(60);
+                *control_flow = ControlFlow::WaitUntil(next_hibernate);
+            }
             Event::UserEvent(message) => {
                 if let Err(error) = browser.handle_event(message, &window) {
                     show_error(&error);
@@ -102,6 +111,7 @@ fn keyboard_command(key: KeyCode, modifiers: ModifiersState) -> Option<&'static 
         (false, true, KeyCode::ArrowLeft) => Some("back"),
         (false, true, KeyCode::ArrowRight) => Some("forward"),
         (false, false, KeyCode::F5) => Some("reload"),
+        (false, false, KeyCode::F11) => Some("focus-mode"),
         (false, false, KeyCode::F12) => Some("devtools"),
         _ => None,
     }
@@ -139,6 +149,10 @@ mod tests {
         assert_eq!(
             keyboard_command(KeyCode::F12, ModifiersState::empty()),
             Some("devtools")
+        );
+        assert_eq!(
+            keyboard_command(KeyCode::F11, ModifiersState::empty()),
+            Some("focus-mode")
         );
     }
 }

@@ -1,0 +1,95 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <style>
+    :root { color-scheme: light dark; --surface:#fff; --text:#202024; --muted:#65656b; --border:#d0d0d3; --accent:#4f8cff; }
+    :root[data-theme="dark"] { --surface:#29292e; --text:#ececef; --muted:#b0b0b5; --border:#414147; --accent:#75a7ff; }
+    * { box-sizing:border-box; }
+    body { width:100%; height:100%; margin:0; display:grid; place-items:center; background:rgba(15,15,18,.28);
+      color:var(--text); font:14px -apple-system,"Segoe UI",system-ui,sans-serif; }
+    main { width:min(440px,calc(100% - 24px)); padding:20px; border:1px solid var(--border); border-radius:14px;
+      background:var(--surface); box-shadow:0 12px 36px rgba(0,0,0,.24); }
+    header { display:flex; align-items:center; justify-content:space-between; margin-bottom:16px; }
+    h1 { margin:0; font-size:19px; font-weight:650; }
+    #close { width:30px; height:30px; border:0; border-radius:50%; background:transparent; color:var(--text); font-size:20px; cursor:pointer; }
+    #close:hover { background:rgba(127,127,127,.15); }
+    label { display:flex; min-height:42px; align-items:center; justify-content:space-between; gap:12px;
+      border-top:1px solid var(--border); }
+    label span { color:var(--text); }
+    input[type="checkbox"] { width:16px; height:16px; accent-color:var(--accent); }
+    select { min-width:118px; padding:6px 8px; border:1px solid var(--border); border-radius:7px;
+      background:var(--surface); color:var(--text); font:inherit; }
+    .hint { margin:12px 0 0; color:var(--muted); font-size:12px; line-height:1.45; }
+  </style>
+</head>
+<body>
+  <main role="dialog" aria-modal="true" aria-labelledby="settings-title">
+    <header>
+      <h1 id="settings-title">Francium settings</h1>
+      <button id="close" type="button" aria-label="Close settings">×</button>
+    </header>
+    <label><span>Block ads and trackers</span><input id="block_ads_trackers" type="checkbox"></label>
+    <label><span>Hide cookie banners</span><input id="hide_cookie_banners" type="checkbox"></label>
+    <label><span>Fingerprint noise</span><input id="fingerprint_noise" type="checkbox"></label>
+    <label><span>Hibernate background tabs</span>
+      <select id="tab_hibernate_minutes">
+        <option value="5">After 5 minutes</option>
+        <option value="15">After 15 minutes</option>
+        <option value="30">After 30 minutes</option>
+        <option value="0">Never</option>
+      </select>
+    </label>
+    <label><span>Strict HTTPS (block HTTP)</span><input id="strict_https" type="checkbox"></label>
+    <p class="hint">Privacy rules run locally. Page scripts can bypass JavaScript-based request blocking.</p>
+  </main>
+  <script>
+    (() => {
+      const applyTheme = () => {
+        document.documentElement.dataset.theme =
+          window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      };
+      applyTheme();
+      window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyTheme);
+      const keys = ["block_ads_trackers", "hide_cookie_banners", "fingerprint_noise", "strict_https"];
+      for (const key of keys) {
+        document.getElementById(key).addEventListener("change", event => {
+          window.ipc.postMessage(JSON.stringify({ cmd:"setting", key, value:event.target.checked }));
+        });
+      }
+      document.getElementById("tab_hibernate_minutes").addEventListener("change", event => {
+        window.ipc.postMessage(JSON.stringify({
+          cmd:"setting", key:"tab_hibernate_minutes", value:Number(event.target.value)
+        }));
+      });
+      const close = () => window.ipc.postMessage(JSON.stringify({ cmd:"settings-close" }));
+      document.getElementById("close").onclick = close;
+      window.addEventListener("keydown", event => {
+        const key = event.key.toLowerCase();
+        if (event.key === "Escape") { close(); return; }
+        let command = "";
+        if (event.ctrlKey && key === "t") command = "new";
+        else if (event.ctrlKey && key === "w") command = "close-active";
+        else if (event.ctrlKey && key === "l") command = "focus";
+        else if (event.ctrlKey && event.key === "Tab") command = "next";
+        else if (event.ctrlKey && key === "r") command = "reload";
+        else if (event.altKey && event.key === "ArrowLeft") command = "back";
+        else if (event.altKey && event.key === "ArrowRight") command = "forward";
+        else if (event.key === "F5") command = "reload";
+        else if (event.key === "F11") command = "focus-mode";
+        else if (event.key === "F12") command = "devtools";
+        if (command) {
+          event.preventDefault();
+          window.ipc.postMessage(JSON.stringify({ cmd:command }));
+        }
+      });
+      window.updateSettings = settings => {
+        for (const key of keys) document.getElementById(key).checked = settings[key];
+        document.getElementById("tab_hibernate_minutes").value = settings.tab_hibernate_minutes;
+      };
+      window.ipc.postMessage(JSON.stringify({ cmd:"settings-ready" }));
+    })();
+  </script>
+</body>
+</html>
