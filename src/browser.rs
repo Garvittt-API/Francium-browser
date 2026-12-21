@@ -49,27 +49,91 @@ struct Tab {
     url: String,
     favicon: String,
     is_new_tab: bool,
+    workspace: String,
+    group: Option<String>,
+    reader_mode: bool,
     bounds: ui::ContentBounds,
+    applied_bounds: Option<ui::ViewBounds>,
+    visible: bool,
     blocked_http: Option<String>,
     last_active: Instant,
     privacy: PrivacyStats,
     webview: Option<WebView>,
 }
 
+#[derive(Clone, Debug)]
+struct TabAssignment {
+    url: String,
+    workspace: String,
+    group: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+struct GroupsState {
+    workspaces: Vec<String>,
+    active_workspace: String,
+    split_ratio: f64,
+    split_tabs: Option<(usize, usize)>,
+    assignments: Vec<TabAssignment>,
+}
+
+impl Default for GroupsState {
+    fn default() -> Self {
+        Self {
+            workspaces: vec!["Default".to_string()],
+            active_workspace: "Default".to_string(),
+            split_ratio: 0.5,
+            split_tabs: None,
+            assignments: Vec::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct Bookmark {
+    url: String,
+    title: String,
+    tags: Vec<String>,
+}
+
+#[derive(Clone, Debug)]
+struct HistoryEntry {
+    url: String,
+    title: String,
+    visited_at: u64,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct SplitView {
+    first: u64,
+    second: u64,
+    ratio: f64,
+}
+
 pub struct Browser {
     proxy: EventLoopProxy<AppEvent>,
     web_context: WebContext,
     shell: WebView,
-    settings_view: Option<WebView>,
     shell_width: f64,
     ui_ready: bool,
     compact_mode: bool,
+    focus_mode: bool,
+    sidebar_pinned: bool,
+    panel_mode: String,
+    context_tab: Option<u64>,
     tabs: Vec<Tab>,
     active_id: u64,
     next_id: u64,
     session_file: PathBuf,
     settings_file: PathBuf,
+    groups_file: PathBuf,
+    bookmarks_file: PathBuf,
+    history_file: PathBuf,
     settings: Settings,
+    groups: GroupsState,
+    bookmarks: Vec<Bookmark>,
+    history: Vec<HistoryEntry>,
+    split_view: Option<SplitView>,
     fingerprint_seed: u32,
     strict_https: Arc<AtomicBool>,
     session_privacy: PrivacyStats,
@@ -151,7 +215,13 @@ impl Browser {
             .map_err(|error| format!("Cannot create {}: {error}", data_directory.display()))?;
         let session_file = data_directory.join("session.json");
         let settings_file = data_directory.join("settings.json");
+        let groups_file = data_directory.join("groups.json");
+        let bookmarks_file = data_directory.join("bookmarks.json");
+        let history_file = data_directory.join("history.json");
         let settings = load_settings(&settings_file)?;
+        let mut groups = load_groups(&groups_file)?;
+        let bookmarks = load_bookmarks(&bookmarks_file)?;
+        let history = load_history(&history_file)?;
         let fingerprint_seed = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|duration| duration.as_nanos() as u32)
@@ -185,16 +255,26 @@ impl Browser {
             proxy,
             web_context,
             shell,
-            settings_view: None,
             shell_width,
             ui_ready: false,
             compact_mode: false,
+            focus_mode: false,
+            sidebar_pinned: false,
+            panel_mode: String::new(),
+            context_tab: None,
             tabs: Vec::new(),
             active_id: 0,
             next_id: 1,
             session_file,
             settings_file,
+            groups_file,
+            bookmarks_file,
+            history_file,
             settings,
+            groups: groups.clone(),
+            bookmarks,
+            history,
+            split_view: None,
             fingerprint_seed,
             strict_https,
             session_privacy: PrivacyStats::default(),
@@ -204,12 +284,63 @@ impl Browser {
         if restored.is_empty() {
             browser.create_tab(window, None)?;
         } else {
-            for url in restored {
-                browser.create_tab(window, Some(url))?;
+            for (index, url) in restored.into_iter().enumerate() {
+                let id = browser.create_tab(window, Some(url.clone()))?;
+                let assignment = groups
+                    .assignments
+                    .get(index)
+                    .filter(|assignment| assignment.url == url)
+                    .or_else(|| {
+                        groups
+                            .assignments
+                            .iter()
+                            .find(|assignment| assignment.url == url)
+                    })
+                    .cloned();
+                if let Some(assignment) = assignment {
+                    if !groups.workspaces.contains(&assignment.workspace) {
+                        groups.workspaces.push(assignment.workspace.clone());
+                    }
+                    let tab = browser
+                        .tabs
+                        .iter_mut()
+                        .find(|tab| tab.id == id)
+                        .ok_or_else(|| "Cannot restore tab workspace.".to_string())?;
+                    tab.workspace = assignment.workspace.clone();
+                    tab.group = assignment.group.clone();
+                }
             }
         }
-        browser.active_id = browser.tabs[0].id;
-        browser.update_visibility()?;
+        if !browser
+            .tabs
+            .iter()
+            .any(|tab| tab.workspace == groups.active_workspace)
+        {
+            groups.active_workspace = browser.tabs[0].workspace.clone();
+        }
+        browser.groups = groups;
+        browser.active_id = browser
+            .tabs
+            .iter()
+            .find(|tab| tab.workspace == browser.groups.active_workspace)
+            .map(|tab| tab.id)
+            .unwrap_or(browser.tabs[0].id);
+        if let Some((first, second)) = browser.groups.split_tabs
+            && first < browser.tabs.len()
+            && second < browser.tabs.len()
+            && first != second
+            && browser.tabs[first].workspace == browser.groups.active_workspace
+            && browser.tabs[second].workspace == browser.groups.active_workspace
+        {
+            browser.split_view = Some(SplitView {
+                first: browser.tabs[first].id,
+                second: browser.tabs[second].id,
+                ratio: browser.groups.split_ratio,
+            });
+            browser.active_id = browser.tabs[first].id;
+        }
+        browser.update_visibility(window)?;
+        browser.save_groups()?;
         Ok(browser)
     }
 
@@ -226,6 +357,7 @@ impl Browser {
                     if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) {
                         tab.url = url;
                         tab.is_new_tab = false;
+                        tab.reader_mode = false;
                         tab.blocked_http = None;
                         update_ui = id == self.active_id;
                     }
@@ -249,6 +381,7 @@ impl Browser {
                         tab.url.clear();
                         tab.is_new_tab = true;
                         tab.favicon = ui::newtab_favicon().to_string();
+                        tab.reader_mode = false;
                     } else if !title.trim().is_empty() {
                         tab.is_new_tab = false;
                     }
@@ -259,6 +392,7 @@ impl Browser {
                     };
                     update_ui = id == self.active_id;
                 }
+                self.record_history(id)?;
                 if update_ui {
                     self.render()?;
                 }
@@ -272,6 +406,7 @@ impl Browser {
                     tab.url = secure_url;
                     tab.title = "Loading...".to_string();
                     tab.is_new_tab = false;
+                    tab.reader_mode = false;
                     tab.blocked_http = None;
                     if id == self.active_id {
                         self.render()?;
@@ -302,19 +437,10 @@ impl Browser {
         }
         let bounds = ui::bounds(window);
         for tab in &mut self.tabs {
-            if tab.bounds != bounds {
-                if let Some(webview) = &tab.webview {
-                    webview.set_bounds(bounds.rect()).map_err(display_error)?;
-                }
-                tab.bounds = bounds;
-            }
+            tab.bounds = bounds;
         }
-        if let Some(settings_view) = &self.settings_view {
-            settings_view
-                .set_bounds(ui::settings_bounds(window))
-                .map_err(display_error)?;
-        }
-        Ok(())
+        self.layout_tab_views()?;
+        self.render()
     }
 
     pub fn hibernate_idle_tabs(&mut self) -> Result<(), String> {
@@ -328,12 +454,14 @@ impl Browser {
         for tab in &mut self.tabs {
             if should_hibernate_tab(
                 tab.id == self.active_id,
+                tab.visible,
                 tab.is_new_tab,
                 tab.last_active,
                 now,
                 idle_for,
             ) && tab.webview.take().is_some()
             {
+                tab.visible = false;
                 hibernated = true;
             }
         }
@@ -358,32 +486,21 @@ impl Browser {
         let content = serde_json::to_string_pretty(&json!({ "urls": urls }))
             .map_err(|error| format!("Cannot serialize session: {error}"))?;
         fs::write(&self.session_file, content)
-            .map_err(|error| format!("Cannot save {}: {error}", self.session_file.display()))
+            .map_err(|error| format!("Cannot save {}: {error}", self.session_file.display()))?;
+        self.save_groups()
     }
 
-    fn open_settings(&mut self, window: &Window) -> Result<(), String> {
-        self.settings_view = None;
-        let proxy = self.proxy.clone();
-        let webview = WebViewBuilder::new_with_web_context(&mut self.web_context)
-            .with_html(ui::settings_html())
-            .with_bounds(ui::settings_bounds(window))
-            .with_visible(false)
-            .with_ipc_handler(move |request| {
-                let _ = proxy.send_event(AppEvent::Ui(request.body().clone()));
-            })
-            .build_as_child(window)
-            .map_err(|error| format!("Cannot create Francium settings view: {error}"))?;
-        self.settings_view = Some(webview);
-        if let Some(settings_view) = &self.settings_view {
-            settings_view.set_visible(true).map_err(display_error)?;
-        }
+    fn open_settings(&mut self) -> Result<(), String> {
+        self.panel_mode = "settings".to_string();
+        self.sidebar_pinned = true;
+        self.render()?;
         Ok(())
     }
 
-    fn close_settings(&self) -> Result<(), String> {
-        if let Some(settings_view) = &self.settings_view {
-            settings_view.set_visible(false).map_err(display_error)?;
-        }
+    fn close_settings(&mut self) -> Result<(), String> {
+        self.panel_mode.clear();
+        self.sidebar_pinned = false;
+        self.render()?;
         Ok(())
     }
 
@@ -423,7 +540,21 @@ impl Browser {
             "reload" => self.reload()?,
             "next" => self.next_tab()?,
             "devtools" => self.devtools(),
-            "focus-mode" => self.compact_mode = !self.compact_mode,
+            "reader-toggle" => self.toggle_reader()?,
+            "focus-mode" => {
+                self.compact_mode = !self.compact_mode;
+                if self.compact_mode {
+                    self.panel_mode.clear();
+                    self.sidebar_pinned = false;
+                }
+            }
+            "focus-toggle" => {
+                self.focus_mode = !self.focus_mode;
+                if self.focus_mode {
+                    self.panel_mode.clear();
+                    self.sidebar_pinned = false;
+                }
+            }
             _ => {}
         }
         self.sync_active(previous_id, window)
@@ -471,10 +602,97 @@ impl Browser {
             "home" => self.home()?,
             "next" => self.next_tab()?,
             "devtools" => self.devtools(),
-            "settings" => self.open_settings(window)?,
+            "settings" => self.open_settings()?,
             "settings-close" => self.close_settings()?,
-            "settings-ready" => {}
+            "settings-ready" | "browser-overlay-ready" => {}
             "setting" => self.update_setting(&message["key"], &message["value"])?,
+            "focus-toggle" => {
+                self.focus_mode = !self.focus_mode;
+                if self.focus_mode {
+                    self.panel_mode.clear();
+                    self.sidebar_pinned = false;
+                }
+            }
+            "sidebar-toggle" | "sidebar-pin" => {
+                self.sidebar_pinned = !self.sidebar_pinned;
+                self.panel_mode = if self.sidebar_pinned {
+                    "sidebar".to_string()
+                } else {
+                    String::new()
+                };
+            }
+            "panel-close" => self.close_settings()?,
+            "library-open" => {
+                self.panel_mode = "library".to_string();
+                self.sidebar_pinned = true;
+            }
+            "tab-menu" => {
+                if let Some(id) = message["id"].as_u64()
+                    && self.tabs.iter().any(|tab| tab.id == id)
+                {
+                    self.context_tab = Some(id);
+                    self.panel_mode = "context".to_string();
+                    self.sidebar_pinned = true;
+                }
+            }
+            "workspace-create" => {
+                let name = message["name"].as_str().unwrap_or_default();
+                self.create_workspace(name, window)?;
+            }
+            "workspace-switch" => {
+                let name = message["name"].as_str().unwrap_or_default();
+                self.switch_workspace(name, window)?;
+            }
+            "workspace-sleep" => self.hibernate_workspace(window)?,
+            "tab-sleep" => {
+                if let Some(id) = message["id"].as_u64() {
+                    self.sleep_tab(id, window)?;
+                }
+                self.panel_mode = "sidebar".to_string();
+                self.context_tab = None;
+                self.sidebar_pinned = true;
+            }
+            "tab-sleep-others" => {
+                self.sleep_other_tabs()?;
+                self.panel_mode = "sidebar".to_string();
+                self.context_tab = None;
+                self.sidebar_pinned = true;
+            }
+            "tab-group" => {
+                if let (Some(id), Some(name)) = (message["id"].as_u64(), message["name"].as_str()) {
+                    self.set_tab_group(id, name)?;
+                }
+            }
+            "tab-close-others" => self.close_other_tabs()?,
+            "split-toggle" => self.toggle_split()?,
+            "split-with" => {
+                if let Some(id) = message["id"].as_u64() {
+                    self.split_with(id)?;
+                }
+            }
+            "split-close" => self.close_split()?,
+            "split-ratio" => {
+                let ratio = message["ratio"]
+                    .as_f64()
+                    .ok_or_else(|| "Split ratio must be a number.".to_string())?;
+                self.set_split_ratio(ratio)?;
+            }
+            "reader-toggle" => self.toggle_reader()?,
+            "reader-exit" => self.exit_reader()?,
+            "reader-state" => {
+                let enabled = message["enabled"]
+                    .as_bool()
+                    .ok_or_else(|| "Reader state must be a boolean.".to_string())?;
+                if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == self.active_id) {
+                    tab.reader_mode = enabled;
+                }
+            }
+            "bookmark-toggle" => self.toggle_bookmark(Vec::new())?,
+            "bookmark-add" => self.add_bookmark(parse_tags(&message["tags"]))?,
+            "bookmark-remove" => {
+                let url = message["url"].as_str().unwrap_or_default();
+                self.remove_bookmark(url)?;
+            }
             "focus" => {
                 self.close_settings()?;
                 self.focus_address()?;
@@ -524,7 +742,12 @@ impl Browser {
                 String::new()
             },
             is_new_tab,
+            workspace: self.groups.active_workspace.clone(),
+            group: None,
+            reader_mode: false,
             bounds,
+            applied_bounds: None,
+            visible: false,
             blocked_http: None,
             last_active: Instant::now(),
             privacy: PrivacyStats::default(),
@@ -545,13 +768,14 @@ impl Browser {
         let bounds = tab.bounds;
         let is_new_tab = tab.is_new_tab;
         let blocked_http = tab.blocked_http.clone();
+        let target_bounds = self.target_bounds(id, bounds);
 
         let title_proxy = self.proxy.clone();
         let url_proxy = self.proxy.clone();
         let navigation_proxy = self.proxy.clone();
         let strict_https = self.strict_https.clone();
         let builder = WebViewBuilder::new_with_web_context(&mut self.web_context)
-            .with_bounds(bounds.rect())
+            .with_bounds(target_bounds.rect())
             .with_visible(false)
             .with_devtools(true)
             .with_initialization_script(privacy_initialization_script(
@@ -559,6 +783,8 @@ impl Browser {
                 &self.settings,
                 self.fingerprint_seed,
             ))
+            .with_initialization_script(ui::browser_overlay_script())
+            .with_initialization_script(ui::reader_script())
             .with_ipc_handler({
                 let proxy = self.proxy.clone();
                 move |request| {
@@ -568,8 +794,10 @@ impl Browser {
             .with_document_title_changed_handler(move |title| {
                 let _ = title_proxy.send_event(AppEvent::PageTitle(id, title));
             })
-            .with_on_page_load_handler(move |_, url| {
-                let _ = url_proxy.send_event(AppEvent::PageUrl(id, url));
+            .with_on_page_load_handler(move |event, url| {
+                if matches!(event, PageLoadEvent::Finished) {
+                    let _ = url_proxy.send_event(AppEvent::PageUrl(id, url));
+                }
             })
             .with_navigation_handler(move |url| {
                 let Ok(parsed) = Url::parse(&url) else {
@@ -596,22 +824,32 @@ impl Browser {
         let webview = builder
             .build_as_child(window)
             .map_err(|error| format!("Cannot create tab: {error}"))?;
-        self.tabs
+        let tab = self
+            .tabs
             .iter_mut()
             .find(|tab| tab.id == id)
-            .ok_or_else(|| "Cannot store the recreated tab.".to_string())?
-            .webview = Some(webview);
+            .ok_or_else(|| "Cannot store the recreated tab.".to_string())?;
+        tab.webview = Some(webview);
+        tab.applied_bounds = Some(target_bounds);
         Ok(())
     }
 
     fn new_tab(&mut self, window: &Window) -> Result<(), String> {
         self.active_id = self.create_tab(window, None)?;
-        Ok(())
+        self.save_groups()
     }
 
     fn switch_tab(&mut self, id: u64) -> Result<(), String> {
-        if self.tabs.iter().any(|tab| tab.id == id) {
+        if let Some(tab) = self.tabs.iter().find(|tab| tab.id == id) {
+            self.groups.active_workspace = tab.workspace.clone();
             self.active_id = id;
+            if self
+                .split_view
+                .is_some_and(|split| split.first != id && split.second != id)
+            {
+                self.split_view = None;
+            }
+            self.save_groups()?;
         }
         Ok(())
     }
@@ -620,33 +858,34 @@ impl Browser {
         let Some(index) = self.tabs.iter().position(|tab| tab.id == id) else {
             return Ok(());
         };
+        if self
+            .split_view
+            .is_some_and(|split| split.first == id || split.second == id)
+        {
+            self.split_view = None;
+        }
         let was_active = self.active_id == id;
         if was_active {
+            let current_workspace = self.tabs[index].workspace.clone();
             let next_id = if self.tabs.len() == 1 {
                 self.create_tab(window, None)?
             } else {
                 self.tabs
-                    .get(index + 1)
-                    .or_else(|| {
-                        index
-                            .checked_sub(1)
-                            .and_then(|previous| self.tabs.get(previous))
-                    })
+                    .iter()
+                    .filter(|tab| tab.id != id && tab.workspace == current_workspace)
+                    .next()
+                    .or_else(|| self.tabs.iter().find(|tab| tab.id != id))
                     .map(|tab| tab.id)
                     .ok_or_else(|| "Cannot select a replacement tab.".to_string())?
             };
             self.ensure_tab_webview(window, next_id)?;
-            self.tabs
-                .iter()
-                .find(|tab| tab.id == next_id)
-                .and_then(|tab| tab.webview.as_ref())
-                .ok_or_else(|| "Cannot find the replacement WebView.".to_string())?
-                .set_visible(true)
-                .map_err(display_error)?;
+            if let Some(next) = self.tabs.iter().find(|tab| tab.id == next_id) {
+                self.groups.active_workspace = next.workspace.clone();
+            }
             self.active_id = next_id;
         }
         self.tabs.remove(index);
-        Ok(())
+        self.save_groups()
     }
 
     fn navigate(&mut self, input: &str) -> Result<(), String> {
@@ -663,6 +902,7 @@ impl Browser {
         tab.url = target;
         tab.title = "Loading...".to_string();
         tab.is_new_tab = false;
+        tab.reader_mode = false;
         tab.blocked_http = None;
         Ok(())
     }
@@ -680,6 +920,7 @@ impl Browser {
         tab.url = url.to_string();
         tab.title = "Insecure HTTP blocked".to_string();
         tab.is_new_tab = false;
+        tab.reader_mode = false;
         if id == self.active_id {
             self.render()?;
         }
@@ -697,6 +938,7 @@ impl Browser {
         tab.url.clear();
         tab.title = "New tab".to_string();
         tab.is_new_tab = true;
+        tab.reader_mode = false;
         tab.blocked_http = None;
         tab.favicon = ui::newtab_favicon().to_string();
         Ok(())
@@ -715,13 +957,25 @@ impl Browser {
     }
 
     fn next_tab(&mut self) -> Result<(), String> {
-        if self.tabs.len() > 1 {
-            let index = self
-                .tabs
+        let workspace_tabs: Vec<_> = self
+            .tabs
+            .iter()
+            .filter(|tab| tab.workspace == self.groups.active_workspace)
+            .map(|tab| tab.id)
+            .collect();
+        if workspace_tabs.len() > 1 {
+            let index = workspace_tabs
                 .iter()
-                .position(|tab| tab.id == self.active_id)
+                .position(|id| *id == self.active_id)
                 .unwrap_or(0);
-            self.active_id = self.tabs[(index + 1) % self.tabs.len()].id;
+            let next = workspace_tabs[(index + 1) % workspace_tabs.len()];
+            if self
+                .split_view
+                .is_some_and(|split| split.first != next && split.second != next)
+            {
+                self.split_view = None;
+            }
+            self.active_id = next;
         }
         Ok(())
     }
@@ -732,44 +986,62 @@ impl Browser {
         }
     }
 
-    fn update_visibility(&self) -> Result<(), String> {
-        let active = self.active_tab()?;
-        active
-            .webview
-            .as_ref()
-            .ok_or_else(|| "The active tab has no WebView.".to_string())?
-            .set_visible(true)
-            .map_err(display_error)?;
-        for tab in self.tabs.iter().filter(|tab| tab.id != self.active_id) {
-            if let Some(webview) = &tab.webview {
-                webview.set_visible(false).map_err(display_error)?;
+    fn update_visibility(&mut self, window: &Window) -> Result<(), String> {
+        let visible_ids = self.visible_tab_ids();
+        for id in &visible_ids {
+            self.ensure_tab_webview(window, *id)?;
+        }
+        self.layout_tab_views()?;
+        for tab in &mut self.tabs {
+            if visible_ids.contains(&tab.id) && !tab.visible {
+                tab.webview
+                    .as_ref()
+                    .ok_or_else(|| "A visible tab has no WebView.".to_string())?
+                    .set_visible(true)
+                    .map_err(display_error)?;
+                tab.visible = true;
+            }
+        }
+        for tab in &mut self.tabs {
+            if !visible_ids.contains(&tab.id) && tab.visible {
+                if let Some(webview) = &tab.webview {
+                    webview.set_visible(false).map_err(display_error)?;
+                }
+                tab.visible = false;
             }
         }
         Ok(())
     }
 
     fn sync_active(&mut self, previous_id: u64, window: &Window) -> Result<(), String> {
-        if previous_id == self.active_id {
-            self.ensure_tab_webview(window, self.active_id)?;
-            return self.render();
+        let visible_ids = self.visible_tab_ids();
+        for id in &visible_ids {
+            self.ensure_tab_webview(window, *id)?;
         }
-
-        self.ensure_tab_webview(window, self.active_id)?;
-        self.active_webview()?
-            .set_visible(true)
-            .map_err(display_error)?;
-        let now = Instant::now();
-        if let Some(active) = self.tabs.iter_mut().find(|tab| tab.id == self.active_id) {
-            active.last_active = now;
-        }
-        self.render()?;
-        if let Some(previous) = self.tabs.iter().find(|tab| tab.id == previous_id) {
-            if let Some(webview) = &previous.webview {
-                webview.set_visible(false).map_err(display_error)?;
+        self.layout_tab_views()?;
+        for tab in &mut self.tabs {
+            if visible_ids.contains(&tab.id) && !tab.visible {
+                tab.webview
+                    .as_ref()
+                    .ok_or_else(|| "A visible tab has no WebView.".to_string())?
+                    .set_visible(true)
+                    .map_err(display_error)?;
+                tab.visible = true;
             }
         }
-        if let Some(previous) = self.tabs.iter_mut().find(|tab| tab.id == previous_id) {
-            previous.last_active = now;
+        if previous_id != self.active_id
+            && let Some(active) = self.tabs.iter_mut().find(|tab| tab.id == self.active_id)
+        {
+            active.last_active = Instant::now();
+        }
+        self.render()?;
+        for tab in &mut self.tabs {
+            if !visible_ids.contains(&tab.id) && tab.visible {
+                if let Some(webview) = &tab.webview {
+                    webview.set_visible(false).map_err(display_error)?;
+                }
+                tab.visible = false;
+            }
         }
         Ok(())
     }
@@ -779,12 +1051,20 @@ impl Browser {
             return Ok(());
         }
         let active = self.active_tab()?;
+        let now = Instant::now();
         let state = json!({
             "active": self.active_id,
             "url": active.url,
             "privacy": self.session_privacy.value(),
             "shield_active": self.settings.block_ads_trackers,
             "compact_mode": self.compact_mode,
+            "focus_mode": self.focus_mode,
+            "sidebar_pinned": self.sidebar_pinned,
+            "active_workspace": self.groups.active_workspace,
+            "workspaces": self.groups.workspaces,
+            "bookmark_active": self.bookmarks.iter().any(|bookmark| bookmark.url == active.url),
+            "reader_mode": active.reader_mode,
+            "split": self.split_view.is_some(),
             "tabs": self.tabs.iter().map(|tab| {
                 json!({
                     "id": tab.id,
@@ -792,31 +1072,501 @@ impl Browser {
                     "url": tab.url,
                     "favicon": tab.favicon,
                     "hibernated": tab.webview.is_none(),
+                    "workspace": tab.workspace,
+                    "group": tab.group,
+                    "dimmed": tab.id != self.active_id
+                        && now.saturating_duration_since(tab.last_active) >= Duration::from_secs(300),
                 })
             }).collect::<Vec<Value>>(),
         });
         let script = format!("window.updateState({});", state);
         self.shell.evaluate_script(&script).map_err(display_error)?;
-        let stats = self.session_privacy.value();
-        let stats_script = format!(
-            "if(window.updateSessionStats)window.updateSessionStats({});",
-            stats
-        );
-        let settings_script = format!(
-            "if(window.updateSettings)window.updateSettings({});",
-            settings_ui_value(&self.settings)
-        );
-        if let Some(settings_view) = &self.settings_view {
-            settings_view
-                .evaluate_script(&settings_script)
+        let overlay = self.overlay_state_value(self.active_id);
+        let overlay_script =
+            format!("if(window.__franciumSetPanelState)window.__franciumSetPanelState({overlay});");
+        if let Some(webview) = &active.webview {
+            webview
+                .evaluate_script(&overlay_script)
                 .map_err(display_error)?;
-        }
-        if active.is_new_tab {
-            self.active_webview()?
-                .evaluate_script(&stats_script)
-                .map_err(display_error)?;
+            if active.is_new_tab {
+                let stats = self.session_privacy.value();
+                let stats_script =
+                    format!("if(window.updateSessionStats)window.updateSessionStats({stats});");
+                webview
+                    .evaluate_script(&stats_script)
+                    .map_err(display_error)?;
+            }
         }
         Ok(())
+    }
+
+    fn target_bounds(&self, id: u64, bounds: ui::ContentBounds) -> ui::ViewBounds {
+        match self.split_view {
+            Some(split) if split.first == id => bounds.split_bounds(split.ratio, true),
+            Some(split) if split.second == id => bounds.split_bounds(split.ratio, false),
+            _ => bounds.view_bounds(),
+        }
+    }
+
+    fn layout_tab_views(&mut self) -> Result<(), String> {
+        let split = self.split_view;
+        for tab in &mut self.tabs {
+            let target = match split {
+                Some(split) if split.first == tab.id => tab.bounds.split_bounds(split.ratio, true),
+                Some(split) if split.second == tab.id => {
+                    tab.bounds.split_bounds(split.ratio, false)
+                }
+                _ => tab.bounds.view_bounds(),
+            };
+            if tab.applied_bounds != Some(target) {
+                if let Some(webview) = &tab.webview {
+                    webview.set_bounds(target.rect()).map_err(display_error)?;
+                }
+                tab.applied_bounds = Some(target);
+            }
+        }
+        Ok(())
+    }
+
+    fn visible_tab_ids(&self) -> Vec<u64> {
+        if let Some(split) = self.split_view
+            && let (Some(first), Some(second)) = (
+                self.tabs.iter().find(|tab| tab.id == split.first),
+                self.tabs.iter().find(|tab| tab.id == split.second),
+            )
+            && first.workspace == self.groups.active_workspace
+            && second.workspace == self.groups.active_workspace
+        {
+            return vec![split.first, split.second];
+        }
+        vec![self.active_id]
+    }
+
+    fn overlay_state_value(&self, tab_id: u64) -> Value {
+        let is_active = tab_id == self.active_id;
+        let active = self.tabs.iter().find(|tab| tab.id == tab_id);
+        let split = self.split_view.and_then(|split| {
+            let side = if split.first == tab_id {
+                Some("left")
+            } else if split.second == tab_id {
+                Some("right")
+            } else {
+                None
+            }?;
+            Some(json!({
+                "side": side,
+                "ratio": split.ratio,
+                "left_width": (self.shell_width * split.ratio).round(),
+            }))
+        });
+        let panel_open = is_active && (self.sidebar_pinned || !self.panel_mode.is_empty());
+        let bookmarks = if is_active && self.panel_mode == "library" {
+            self.bookmarks
+                .iter()
+                .rev()
+                .take(1000)
+                .map(|bookmark| {
+                    json!({
+                        "url": bookmark.url,
+                        "title": bookmark.title,
+                        "tags": bookmark.tags,
+                    })
+                })
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
+        let history = if is_active && self.panel_mode == "library" {
+            self.history
+                .iter()
+                .rev()
+                .take(2000)
+                .map(|entry| {
+                    json!({
+                        "url": entry.url,
+                        "title": entry.title,
+                        "visited_at": entry.visited_at,
+                    })
+                })
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
+        json!({
+            "active": self.active_id,
+            "open": panel_open,
+            "pinned": self.sidebar_pinned,
+            "mode": if is_active { self.panel_mode.as_str() } else { "" },
+            "focus_mode": self.focus_mode,
+            "compact_mode": self.compact_mode,
+            "active_workspace": self.groups.active_workspace,
+            "workspaces": self.groups.workspaces,
+            "tab_count": self.tabs.len(),
+            "hibernated_count": self.tabs.iter().filter(|tab| tab.webview.is_none()).count(),
+            "context_tab": if is_active { self.context_tab } else { None },
+            "window_width": self.shell_width.max(1.0),
+            "split": split.unwrap_or(Value::Null),
+            "settings": settings_ui_value(&self.settings),
+            "current_url": active.map(|tab| tab.url.as_str()).unwrap_or(""),
+            "current_title": active.map(|tab| tab.title.as_str()).unwrap_or(""),
+            "bookmarks": bookmarks,
+            "history": history,
+            "tabs": self.tabs.iter().map(|tab| json!({
+                "id": tab.id,
+                "title": tab.title,
+                "url": tab.url,
+                "favicon": tab.favicon,
+                "hibernated": tab.webview.is_none(),
+                "workspace": tab.workspace,
+                "group": tab.group,
+                "dimmed": tab.id != self.active_id
+                    && Instant::now().saturating_duration_since(tab.last_active)
+                        >= Duration::from_secs(300),
+            })).collect::<Vec<_>>(),
+        })
+    }
+
+    fn create_workspace(&mut self, input: &str, window: &Window) -> Result<(), String> {
+        let name = validate_name(input, "workspace")?;
+        if !self.groups.workspaces.contains(&name) {
+            if self.groups.workspaces.len() >= 30 {
+                return Err("Francium supports up to 30 workspaces.".to_string());
+            }
+            self.groups.workspaces.push(name.clone());
+        }
+        self.groups.active_workspace = name.clone();
+        let tab_id = if let Some(tab) = self.tabs.iter().find(|tab| tab.workspace == name) {
+            tab.id
+        } else {
+            self.create_tab(window, None)?
+        };
+        self.active_id = tab_id;
+        self.split_view = None;
+        self.save_groups()
+    }
+
+    fn switch_workspace(&mut self, input: &str, window: &Window) -> Result<(), String> {
+        let name = validate_name(input, "workspace")?;
+        if !self.groups.workspaces.contains(&name) {
+            return Err(format!("Workspace '{name}' does not exist."));
+        }
+        self.groups.active_workspace = name.clone();
+        self.split_view = None;
+        self.active_id = if let Some(tab) = self.tabs.iter().find(|tab| tab.workspace == name) {
+            tab.id
+        } else {
+            self.create_tab(window, None)?
+        };
+        self.save_groups()
+    }
+
+    fn hibernate_workspace(&mut self, window: &Window) -> Result<(), String> {
+        let sleeping_workspace = self.groups.active_workspace.clone();
+        self.split_view = None;
+        let destination = if let Some(name) = self.groups.workspaces.iter().find(|name| {
+            name.as_str() != sleeping_workspace
+                && self
+                    .tabs
+                    .iter()
+                    .any(|tab| tab.workspace.as_str() == name.as_str())
+        }) {
+            name.clone()
+        } else {
+            let mut index = 2;
+            let mut name = "Default".to_string();
+            if name == sleeping_workspace {
+                loop {
+                    name = format!("Workspace {index}");
+                    if !self.groups.workspaces.contains(&name) {
+                        break;
+                    }
+                    index += 1;
+                }
+            }
+            if !self.groups.workspaces.contains(&name) {
+                self.groups.workspaces.push(name.clone());
+            }
+            name
+        };
+        self.groups.active_workspace = destination.clone();
+        let destination_tab =
+            if let Some(tab) = self.tabs.iter().find(|tab| tab.workspace == destination) {
+                tab.id
+            } else {
+                self.create_tab(window, None)?
+            };
+        self.active_id = destination_tab;
+        for tab in &mut self.tabs {
+            if tab.workspace == sleeping_workspace && !tab.is_new_tab {
+                tab.webview = None;
+                tab.visible = false;
+            }
+        }
+        self.save_groups()?;
+        self.render()
+    }
+
+    fn sleep_tab(&mut self, id: u64, window: &Window) -> Result<(), String> {
+        let Some(index) = self.tabs.iter().position(|tab| tab.id == id) else {
+            return Ok(());
+        };
+        if self.tabs[index].is_new_tab {
+            return Ok(());
+        }
+        if id == self.active_id {
+            let replacement = self
+                .tabs
+                .iter()
+                .find(|tab| tab.id != id && tab.workspace == self.groups.active_workspace);
+            let replacement_id = if let Some(tab) = replacement {
+                tab.id
+            } else {
+                self.create_tab(window, None)?
+            };
+            self.active_id = replacement_id;
+        }
+        if self
+            .split_view
+            .is_some_and(|split| split.first == id || split.second == id)
+        {
+            self.split_view = None;
+        }
+        let tab = self
+            .tabs
+            .iter_mut()
+            .find(|tab| tab.id == id)
+            .ok_or_else(|| "Cannot find the tab to hibernate.".to_string())?;
+        tab.webview = None;
+        tab.visible = false;
+        self.save_groups()
+    }
+
+    fn sleep_other_tabs(&mut self) -> Result<(), String> {
+        self.split_view = None;
+        for tab in &mut self.tabs {
+            if tab.id != self.active_id && !tab.is_new_tab {
+                tab.webview = None;
+                tab.visible = false;
+            }
+        }
+        self.save_groups()
+    }
+
+    fn close_other_tabs(&mut self) -> Result<(), String> {
+        self.tabs.retain(|tab| tab.id == self.active_id);
+        self.split_view = None;
+        self.context_tab = None;
+        self.panel_mode = "sidebar".to_string();
+        self.save_groups()
+    }
+
+    fn set_tab_group(&mut self, id: u64, input: &str) -> Result<(), String> {
+        let group = validate_name(input, "group")?;
+        let tab = self
+            .tabs
+            .iter_mut()
+            .find(|tab| tab.id == id)
+            .ok_or_else(|| "Cannot find the tab to group.".to_string())?;
+        tab.group = Some(group);
+        self.panel_mode = "sidebar".to_string();
+        self.context_tab = None;
+        self.save_groups()
+    }
+
+    fn toggle_split(&mut self) -> Result<(), String> {
+        if self.split_view.is_some() {
+            return self.close_split();
+        }
+        let other = self
+            .tabs
+            .iter()
+            .find(|tab| tab.id != self.active_id && tab.workspace == self.groups.active_workspace)
+            .ok_or_else(|| "Open another tab in this workspace before splitting.".to_string())?;
+        self.split_with(other.id)
+    }
+
+    fn split_with(&mut self, other_id: u64) -> Result<(), String> {
+        if other_id == self.active_id {
+            return Err("Choose a different tab for split view.".to_string());
+        }
+        let other = self
+            .tabs
+            .iter()
+            .find(|tab| tab.id == other_id)
+            .ok_or_else(|| "Cannot find the second split tab.".to_string())?;
+        let active = self.active_tab()?;
+        if other.workspace != active.workspace {
+            return Err("Split view requires both tabs to be in the same workspace.".to_string());
+        }
+        self.split_view = Some(SplitView {
+            first: self.active_id,
+            second: other_id,
+            ratio: self.groups.split_ratio,
+        });
+        self.context_tab = None;
+        self.panel_mode.clear();
+        self.sidebar_pinned = false;
+        self.save_groups()
+    }
+
+    fn close_split(&mut self) -> Result<(), String> {
+        self.split_view = None;
+        self.save_groups()
+    }
+
+    fn set_split_ratio(&mut self, ratio: f64) -> Result<(), String> {
+        let ratio = validate_split_ratio(ratio)?;
+        self.groups.split_ratio = ratio;
+        if let Some(split) = &mut self.split_view {
+            split.ratio = ratio;
+        }
+        self.save_groups()
+    }
+
+    fn toggle_reader(&mut self) -> Result<(), String> {
+        if self.active_tab()?.reader_mode {
+            return self.exit_reader();
+        }
+        self.active_webview()?
+            .evaluate_script("if(window.__franciumStartReader)window.__franciumStartReader();else window.ipc.postMessage(JSON.stringify({cmd:'reader-state',enabled:false}));")
+            .map_err(display_error)
+    }
+
+    fn exit_reader(&mut self) -> Result<(), String> {
+        if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == self.active_id) {
+            tab.reader_mode = false;
+        }
+        self.active_webview()?.reload().map_err(display_error)
+    }
+
+    fn add_bookmark(&mut self, tags: Vec<String>) -> Result<(), String> {
+        let active = self.active_tab()?;
+        if active.is_new_tab || active.url.is_empty() {
+            return Err("Navigate to a page before bookmarking it.".to_string());
+        }
+        let url = active.url.clone();
+        let title = active.title.clone();
+        if let Some(bookmark) = self.bookmarks.iter_mut().find(|entry| entry.url == url) {
+            bookmark.title = title;
+            bookmark.tags = tags;
+        } else {
+            if self.bookmarks.len() >= 5000 {
+                self.bookmarks.remove(0);
+            }
+            self.bookmarks.push(Bookmark { url, title, tags });
+        }
+        self.save_bookmarks()
+    }
+
+    fn toggle_bookmark(&mut self, tags: Vec<String>) -> Result<(), String> {
+        let url = self.active_tab()?.url.clone();
+        if let Some(index) = self
+            .bookmarks
+            .iter()
+            .position(|bookmark| bookmark.url == url)
+        {
+            self.bookmarks.remove(index);
+            self.save_bookmarks()
+        } else {
+            self.add_bookmark(tags)
+        }
+    }
+
+    fn remove_bookmark(&mut self, url: &str) -> Result<(), String> {
+        self.bookmarks.retain(|bookmark| bookmark.url != url);
+        self.save_bookmarks()
+    }
+
+    fn record_history(&mut self, id: u64) -> Result<(), String> {
+        let Some(tab) = self.tabs.iter().find(|tab| tab.id == id) else {
+            return Ok(());
+        };
+        if tab.is_new_tab || tab.url.is_empty() || tab.url.starts_with("about:") {
+            return Ok(());
+        }
+        let url = tab.url.clone();
+        let title = tab.title.clone();
+        let visited_at = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        if self.history.last().is_some_and(|entry| entry.url == url) {
+            if let Some(entry) = self.history.last_mut() {
+                entry.title = title;
+                entry.visited_at = visited_at;
+            }
+        } else {
+            self.history.push(HistoryEntry {
+                url,
+                title,
+                visited_at,
+            });
+        }
+        if self.history.len() > 2000 {
+            let excess = self.history.len() - 2000;
+            self.history.drain(0..excess);
+        }
+        self.save_history()
+    }
+
+    fn save_groups(&self) -> Result<(), String> {
+        let assignments = self
+            .tabs
+            .iter()
+            .map(|tab| {
+                json!({
+                    "url": if tab.is_new_tab { NEW_TAB_SESSION_URL } else { &tab.url },
+                    "workspace": tab.workspace,
+                    "group": tab.group,
+                })
+            })
+            .collect::<Vec<_>>();
+        let split_tabs = self.split_view.and_then(|split| {
+            Some([
+                self.tabs.iter().position(|tab| tab.id == split.first)?,
+                self.tabs.iter().position(|tab| tab.id == split.second)?,
+            ])
+        });
+        let content = serde_json::to_string_pretty(&json!({
+            "workspaces": self.groups.workspaces,
+            "active_workspace": self.groups.active_workspace,
+            "split_ratio": self.groups.split_ratio,
+            "split_tabs": split_tabs,
+            "tabs": assignments,
+        }))
+        .map_err(|error| format!("Cannot serialize {}: {error}", self.groups_file.display()))?;
+        fs::write(&self.groups_file, content)
+            .map_err(|error| format!("Cannot save {}: {error}", self.groups_file.display()))
+    }
+
+    fn save_bookmarks(&self) -> Result<(), String> {
+        let entries = self
+            .bookmarks
+            .iter()
+            .map(|bookmark| {
+                json!({
+                    "url": bookmark.url,
+                    "title": bookmark.title,
+                    "tags": bookmark.tags,
+                })
+            })
+            .collect::<Vec<_>>();
+        save_json_file(&self.bookmarks_file, &json!({ "bookmarks": entries }))
+    }
+
+    fn save_history(&self) -> Result<(), String> {
+        let entries = self
+            .history
+            .iter()
+            .map(|entry| {
+                json!({
+                    "url": entry.url,
+                    "title": entry.title,
+                    "visited_at": entry.visited_at,
+                })
+            })
+            .collect::<Vec<_>>();
+        save_json_file(&self.history_file, &json!({ "entries": entries }))
     }
 
     fn active_tab(&self) -> Result<&Tab, String> {
@@ -843,12 +1593,16 @@ impl Browser {
 
 fn should_hibernate_tab(
     is_active: bool,
+    is_visible: bool,
     is_new_tab: bool,
     last_active: Instant,
     now: Instant,
     idle_for: Duration,
 ) -> bool {
-    !is_active && !is_new_tab && now.saturating_duration_since(last_active) >= idle_for
+    !is_active
+        && !is_visible
+        && !is_new_tab
+        && now.saturating_duration_since(last_active) >= idle_for
 }
 
 fn parse_input(input: &str) -> String {
@@ -1066,6 +1820,203 @@ fn load_settings(path: &Path) -> Result<Settings, String> {
     })
 }
 
+fn load_groups(path: &Path) -> Result<GroupsState, String> {
+    if !path.exists() {
+        return Ok(GroupsState::default());
+    }
+    let content = fs::read_to_string(path)
+        .map_err(|error| format!("Cannot read {}: {error}", path.display()))?;
+    let value = serde_json::from_str::<Value>(&content)
+        .map_err(|error| format!("Cannot parse {}: {error}", path.display()))?;
+    if !value.is_object() {
+        return Err(format!("{} must contain a JSON object.", path.display()));
+    }
+    let mut groups = GroupsState::default();
+    if let Some(workspaces) = value.get("workspaces") {
+        let entries = workspaces
+            .as_array()
+            .ok_or_else(|| format!("workspaces in {} must be an array.", path.display()))?;
+        groups.workspaces = entries
+            .iter()
+            .filter_map(Value::as_str)
+            .map(|name| validate_name(name, "workspace"))
+            .collect::<Result<Vec<_>, _>>()?;
+        groups.workspaces.dedup();
+        if groups.workspaces.is_empty() {
+            groups.workspaces.push("Default".to_string());
+        }
+    }
+    if let Some(name) = value.get("active_workspace").and_then(Value::as_str) {
+        groups.active_workspace = validate_name(name, "workspace")?;
+    }
+    if !groups.workspaces.contains(&groups.active_workspace) {
+        groups.workspaces.push(groups.active_workspace.clone());
+    }
+    if let Some(ratio) = value.get("split_ratio") {
+        groups.split_ratio = validate_split_ratio(
+            ratio
+                .as_f64()
+                .ok_or_else(|| format!("split_ratio in {} must be numeric.", path.display()))?,
+        )?;
+    }
+    if let Some(indices) = value.get("split_tabs").and_then(Value::as_array)
+        && indices.len() == 2
+        && let (Some(first), Some(second)) = (
+            indices[0]
+                .as_u64()
+                .and_then(|index| usize::try_from(index).ok()),
+            indices[1]
+                .as_u64()
+                .and_then(|index| usize::try_from(index).ok()),
+        )
+        && first != second
+    {
+        groups.split_tabs = Some((first, second));
+    }
+    if let Some(assignments) = value.get("tabs") {
+        let entries = assignments
+            .as_array()
+            .ok_or_else(|| format!("tabs in {} must be an array.", path.display()))?;
+        for entry in entries {
+            let Some(url) = entry.get("url").and_then(Value::as_str) else {
+                continue;
+            };
+            let workspace = entry
+                .get("workspace")
+                .and_then(Value::as_str)
+                .map(|name| validate_name(name, "workspace"))
+                .transpose()?
+                .unwrap_or_else(|| "Default".to_string());
+            if !groups.workspaces.contains(&workspace) {
+                groups.workspaces.push(workspace.clone());
+            }
+            let group = entry
+                .get("group")
+                .and_then(Value::as_str)
+                .map(|name| validate_name(name, "group"))
+                .transpose()?;
+            groups.assignments.push(TabAssignment {
+                url: url.to_string(),
+                workspace,
+                group,
+            });
+        }
+    }
+    Ok(groups)
+}
+
+fn load_bookmarks(path: &Path) -> Result<Vec<Bookmark>, String> {
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
+    let content = fs::read_to_string(path)
+        .map_err(|error| format!("Cannot read {}: {error}", path.display()))?;
+    let value = serde_json::from_str::<Value>(&content)
+        .map_err(|error| format!("Cannot parse {}: {error}", path.display()))?;
+    let entries = value
+        .get("bookmarks")
+        .and_then(Value::as_array)
+        .ok_or_else(|| format!("bookmarks in {} must be an array.", path.display()))?;
+    Ok(entries
+        .iter()
+        .filter_map(|entry| {
+            let url = entry.get("url")?.as_str()?.to_string();
+            let title = entry
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let tags = entry
+                .get("tags")
+                .and_then(Value::as_array)
+                .map(|tags| {
+                    tags.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
+            Some(Bookmark { url, title, tags })
+        })
+        .take(5000)
+        .collect())
+}
+
+fn load_history(path: &Path) -> Result<Vec<HistoryEntry>, String> {
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
+    let content = fs::read_to_string(path)
+        .map_err(|error| format!("Cannot read {}: {error}", path.display()))?;
+    let value = serde_json::from_str::<Value>(&content)
+        .map_err(|error| format!("Cannot parse {}: {error}", path.display()))?;
+    let entries = value
+        .get("entries")
+        .and_then(Value::as_array)
+        .ok_or_else(|| format!("entries in {} must be an array.", path.display()))?;
+    Ok(entries
+        .iter()
+        .filter_map(|entry| {
+            Some(HistoryEntry {
+                url: entry.get("url")?.as_str()?.to_string(),
+                title: entry
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                visited_at: entry
+                    .get("visited_at")
+                    .and_then(Value::as_u64)
+                    .unwrap_or_default(),
+            })
+        })
+        .skip(entries.len().saturating_sub(2000))
+        .collect())
+}
+
+fn save_json_file(path: &Path, value: &Value) -> Result<(), String> {
+    let content = serde_json::to_string_pretty(value)
+        .map_err(|error| format!("Cannot serialize {}: {error}", path.display()))?;
+    fs::write(path, content).map_err(|error| format!("Cannot save {}: {error}", path.display()))
+}
+
+fn validate_name(input: &str, kind: &str) -> Result<String, String> {
+    let name = input.trim();
+    if name.is_empty() || name.chars().count() > 48 || name.chars().any(char::is_control) {
+        return Err(format!("{kind} names must be 1–48 printable characters."));
+    }
+    Ok(name.to_string())
+}
+
+fn validate_split_ratio(ratio: f64) -> Result<f64, String> {
+    if ratio.is_finite() && (0.25..=0.75).contains(&ratio) {
+        Ok(ratio)
+    } else {
+        Err("Split ratio must be between 0.25 and 0.75.".to_string())
+    }
+}
+
+fn parse_tags(value: &Value) -> Vec<String> {
+    let Some(tags) = value.as_array() else {
+        return Vec::new();
+    };
+    let mut result = Vec::new();
+    for tag in tags.iter().filter_map(Value::as_str) {
+        let tag = tag.trim();
+        if !tag.is_empty()
+            && tag.chars().count() <= 32
+            && !tag.chars().any(char::is_control)
+            && !result.iter().any(|existing| existing == tag)
+        {
+            result.push(tag.to_string());
+        }
+        if result.len() == 20 {
+            break;
+        }
+    }
+    result
+}
+
 fn setting_bool(value: &Value, key: &str, default: bool) -> Result<bool, String> {
     match value.get(key) {
         None => Ok(default),
@@ -1209,6 +2160,7 @@ mod tests {
         assert!(should_hibernate_tab(
             false,
             false,
+            false,
             last_active,
             now,
             idle_for
@@ -1216,6 +2168,15 @@ mod tests {
         assert!(!should_hibernate_tab(
             true,
             false,
+            false,
+            last_active,
+            now,
+            idle_for
+        ));
+        assert!(!should_hibernate_tab(
+            false,
+            false,
+            true,
             last_active,
             now,
             idle_for
@@ -1223,11 +2184,51 @@ mod tests {
         assert!(!should_hibernate_tab(
             false,
             true,
+            false,
             last_active,
             now,
             idle_for
         ));
-        assert!(!should_hibernate_tab(false, false, now, now, idle_for));
+        assert!(!should_hibernate_tab(
+            false, false, false, now, now, idle_for
+        ));
+    }
+
+    #[test]
+    fn split_ratio_validation_rejects_nonfinite_and_out_of_range_values() {
+        assert_eq!(validate_split_ratio(0.25).unwrap(), 0.25);
+        assert_eq!(validate_split_ratio(0.75).unwrap(), 0.75);
+        assert!(validate_split_ratio(0.1).is_err());
+        assert!(validate_split_ratio(0.9).is_err());
+        assert!(validate_split_ratio(f64::NAN).is_err());
+    }
+
+    #[test]
+    fn groups_restore_workspace_and_split_metadata() {
+        let path =
+            std::env::temp_dir().join(format!("francium-groups-{}.json", std::process::id()));
+        fs::write(
+            &path,
+            json!({
+                "workspaces": ["Default", "Research"],
+                "active_workspace": "Research",
+                "split_ratio": 0.4,
+                "split_tabs": [0, 1],
+                "tabs": [
+                    {"url": "https://example.com", "workspace": "Research", "group": "Docs"},
+                    {"url": "francium://newtab", "workspace": "Research", "group": null}
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let groups = load_groups(&path).unwrap();
+        fs::remove_file(path).unwrap();
+        assert_eq!(groups.active_workspace, "Research");
+        assert_eq!(groups.split_ratio, 0.4);
+        assert_eq!(groups.split_tabs, Some((0, 1)));
+        assert_eq!(groups.assignments[0].workspace, "Research");
+        assert_eq!(groups.assignments[0].group.as_deref(), Some("Docs"));
     }
 
     #[test]

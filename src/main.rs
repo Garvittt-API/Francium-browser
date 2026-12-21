@@ -102,17 +102,19 @@ fn run() -> Result<(), String> {
 fn keyboard_command(key: KeyCode, modifiers: ModifiersState) -> Option<&'static str> {
     let control = modifiers.control_key();
     let alt = modifiers.alt_key();
-    match (control, alt, key) {
-        (true, false, KeyCode::KeyT) => Some("new"),
-        (true, false, KeyCode::KeyW) => Some("close-active"),
-        (true, false, KeyCode::KeyL) => Some("focus"),
-        (true, false, KeyCode::Tab) => Some("next"),
-        (true, false, KeyCode::KeyR) => Some("reload"),
-        (false, true, KeyCode::ArrowLeft) => Some("back"),
-        (false, true, KeyCode::ArrowRight) => Some("forward"),
-        (false, false, KeyCode::F5) => Some("reload"),
-        (false, false, KeyCode::F11) => Some("focus-mode"),
-        (false, false, KeyCode::F12) => Some("devtools"),
+    let shift = modifiers.shift_key();
+    match (control, alt, shift, key) {
+        (true, false, false, KeyCode::KeyT) => Some("new"),
+        (true, false, false, KeyCode::KeyW) => Some("close-active"),
+        (true, false, false, KeyCode::KeyL) => Some("focus"),
+        (true, false, false, KeyCode::Tab) => Some("next"),
+        (true, false, true, KeyCode::KeyR) => Some("reader-toggle"),
+        (true, false, false, KeyCode::KeyR) => Some("reload"),
+        (false, true, false, KeyCode::ArrowLeft) => Some("back"),
+        (false, true, false, KeyCode::ArrowRight) => Some("forward"),
+        (false, false, false, KeyCode::F5) => Some("reload"),
+        (false, false, false, KeyCode::F11) => Some("focus-mode"),
+        (false, false, false, KeyCode::F12) => Some("devtools"),
         _ => None,
     }
 }
@@ -153,6 +155,13 @@ mod tests {
         assert_eq!(
             keyboard_command(KeyCode::F11, ModifiersState::empty()),
             Some("focus-mode")
+        );
+        assert_eq!(
+            keyboard_command(
+                KeyCode::KeyR,
+                ModifiersState::CONTROL | ModifiersState::SHIFT
+            ),
+            Some("reader-toggle")
         );
     }
 }

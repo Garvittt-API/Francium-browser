@@ -55,6 +55,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--francium-ac
 .tab:hover { background: var(--hover); }
 .tab.active { background: var(--tab-active); }
 .tab.hibernated { opacity: .58; }
+.tab.dimmed { opacity: .62; }
 .favicon { width: 16px; height: 16px; margin-left: 7px; border-radius: 3px; object-fit: contain; }
 .favicon-fallback { width: 7px; height: 7px; margin-left: 9px; border-radius: 50%; background: #929297; flex: 0 0 auto; }
 .tab-title { flex: 1; min-width: 0; height: 30px; padding: 0 5px 0 7px; border: 0; background: transparent;
@@ -65,9 +66,17 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--francium-ac
 .close:hover { background: var(--hover); }
 #add { width: 30px; height: 30px; flex: 0 0 30px; margin: 0 2px 1px; border: 0; border-radius: 50%; background: transparent; font-size: 19px; }
 #add:hover { background: var(--hover); }
+.tab-action { width:30px; height:30px; flex:0 0 30px; margin:0 2px 1px; border:0;
+  border-radius:50%; background:transparent; display:grid; place-items:center; }
+.tab-action:hover,.tab-action[aria-pressed="true"] { background:var(--hover); }
+.tab-action svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.5;
+  stroke-linecap:round; stroke-linejoin:round; }
 #nav { height: 40px; display: flex; align-items: center; gap: 3px; padding: 4px 7px; }
 .navbtn { width: 32px; height: 32px; border: 0; border-radius: 16px; background: transparent; font-size: 17px; }
 .navbtn:hover { background: var(--hover); }
+.navbtn[aria-pressed="true"] { color:var(--francium-accent); background:var(--hover); }
+.navbtn svg { width:17px; height:17px; fill:none; stroke:currentColor; stroke-width:1.5;
+  stroke-linecap:round; stroke-linejoin:round; vertical-align:middle; }
 #address { flex: 1; height: 32px; min-width: 180px; margin: 0 5px; padding: 0 13px; border: 1px solid var(--border);
   border-radius: 16px; background: var(--address); color: var(--text); outline: none; font-size: 13px;
   transition: border-color 120ms ease-out, box-shadow 120ms ease-out; }
@@ -104,6 +113,10 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--francium-ac
   color: var(--francium-accent); font-size: 10px; }
 #shield-settings:hover { background: var(--hover); }
 body.compact-mode #nav .navbtn { display: none; }
+body.compact-mode #sidebar-toggle { display: none; }
 body.compact-mode #nav { gap: 0; }
 body.compact-mode #address { margin: 0; }
+body.focus-mode #tabs .tab:not(.active), body.focus-mode #tabs #add { display:none; }
+body.focus-mode #sidebar-toggle { display:none; }
 @keyframes tab-open { from { opacity: 0; width: 60px; } to { opacity: 1; } }
+@media (prefers-reduced-motion:reduce) { *,*::before,*::after { animation:none !important; transition:none !important; } }

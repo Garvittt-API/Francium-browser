@@ -3,6 +3,10 @@
   const address = document.getElementById("address");
   const tabs = document.getElementById("tabs");
   const settingsButton = document.getElementById("settings");
+  const bookmarkButton = document.getElementById("bookmark");
+  const libraryButton = document.getElementById("library");
+  const readerButton = document.getElementById("reader");
+  const focusButton = document.getElementById("focus-toggle");
   const shield = document.getElementById("shield");
   const shieldCount = document.getElementById("shield-count");
   const shieldPopover = document.getElementById("shield-popover");
@@ -57,18 +61,32 @@
     latestState = state;
     const compactMode = Boolean(state.compact_mode);
     document.body.classList.toggle("compact-mode", compactMode);
+    document.body.classList.toggle("focus-mode", Boolean(state.focus_mode));
     if (compactMode) {
       closeShield();
     }
     updateShield(state.privacy, state.shield_active);
     tabs.replaceChildren();
-    for (const tab of state.tabs) {
+    const workspaceTabs = state.tabs.filter(tab => tab.workspace === state.active_workspace);
+    let displayedTabs = state.focus_mode
+      ? workspaceTabs.filter(tab => tab.id === state.active)
+      : workspaceTabs.slice(0, 100);
+    if (!state.focus_mode && !displayedTabs.some(tab => tab.id === state.active)) {
+      const activeTab = workspaceTabs.find(tab => tab.id === state.active);
+      if (activeTab) displayedTabs = displayedTabs.slice(0, 99).concat(activeTab);
+    }
+    for (const tab of displayedTabs) {
       const item = document.createElement("div");
       item.className = "tab" + (tab.id === state.active ? " active" : "") +
-        (tab.hibernated ? " hibernated" : "");
-      if (tab.hibernated) item.title = "Hibernated tab";
+        (tab.hibernated ? " hibernated" : "") + (tab.dimmed ? " dimmed" : "");
+      if (tab.hibernated) item.title = `${tab.title || "New tab"} · Hibernated`;
+      else if (tab.group) item.title = `${tab.title || "New tab"} · ${tab.group}`;
       item.setAttribute("role", "tab");
       item.setAttribute("aria-selected", tab.id === state.active ? "true" : "false");
+      item.oncontextmenu = event => {
+        event.preventDefault();
+        post({ cmd: "tab-menu", id: tab.id });
+      };
 
       if (tab.favicon) {
         const favicon = document.createElement("img");
@@ -110,6 +128,18 @@
     add.title = "New tab";
     add.onclick = () => post({ cmd: "new" });
     tabs.append(add);
+    const sidebar = document.createElement("button");
+    sidebar.id = "sidebar-toggle";
+    sidebar.className = "tab-action";
+    sidebar.title = "Vertical tabs and workspaces";
+    sidebar.setAttribute("aria-label", sidebar.title);
+    sidebar.setAttribute("aria-pressed", String(Boolean(state.sidebar_pinned)));
+    sidebar.innerHTML = "<svg aria-hidden=\"true\" viewBox=\"0 0 18 18\"><path d=\"M3 3.5h12v11H3zM7 3.5v11M9.5 6h3M9.5 9h3M9.5 12h2\"/></svg>";
+    sidebar.onclick = () => post({ cmd: "sidebar-toggle" });
+    tabs.append(sidebar);
+    bookmarkButton.setAttribute("aria-pressed", String(Boolean(state.bookmark_active)));
+    readerButton.setAttribute("aria-pressed", String(Boolean(state.reader_mode)));
+    focusButton.setAttribute("aria-pressed", String(Boolean(state.focus_mode)));
     if (document.activeElement !== address) address.value = state.url || "";
   };
 
@@ -121,6 +151,10 @@
     closeShield();
     post({ cmd: "settings" });
   };
+  bookmarkButton.onclick = () => post({ cmd: "bookmark-toggle" });
+  libraryButton.onclick = () => post({ cmd: "library-open" });
+  readerButton.onclick = () => post({ cmd: "reader-toggle" });
+  focusButton.onclick = () => post({ cmd: "focus-toggle" });
   document.getElementById("devtools").onclick = () => post({ cmd: "devtools" });
 
   address.addEventListener("keydown", event => {
@@ -141,6 +175,7 @@
     else if (event.ctrlKey && key === "w") { event.preventDefault(); post({ cmd: "close-active" }); }
     else if (event.ctrlKey && key === "l") { event.preventDefault(); address.focus(); address.select(); }
     else if (event.ctrlKey && event.key === "tab") { event.preventDefault(); post({ cmd: "next" }); }
+    else if (event.ctrlKey && event.shiftKey && key === "r") { event.preventDefault(); post({ cmd: "reader-toggle" }); }
     else if (event.ctrlKey && key === "r") { event.preventDefault(); post({ cmd: "reload" }); }
     else if (event.altKey && event.key === "arrowleft") { event.preventDefault(); post({ cmd: "back" }); }
     else if (event.altKey && event.key === "arrowright") { event.preventDefault(); post({ cmd: "forward" }); }

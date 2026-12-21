@@ -11,9 +11,49 @@ pub struct ContentBounds {
 }
 
 impl ContentBounds {
+    pub fn view_bounds(self) -> ViewBounds {
+        ViewBounds {
+            x: 0.0,
+            y: TOOLBAR_HEIGHT,
+            width: self.width,
+            height: self.height,
+        }
+    }
+
+    pub fn split_bounds(self, ratio: f64, left: bool) -> ViewBounds {
+        let left_width = (self.width * ratio)
+            .round()
+            .clamp(1.0, (self.width - 1.0).max(1.0));
+        if left {
+            ViewBounds {
+                x: 0.0,
+                y: TOOLBAR_HEIGHT,
+                width: left_width,
+                height: self.height,
+            }
+        } else {
+            ViewBounds {
+                x: left_width,
+                y: TOOLBAR_HEIGHT,
+                width: (self.width - left_width).max(1.0),
+                height: self.height,
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ViewBounds {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+impl ViewBounds {
     pub fn rect(self) -> Rect {
         Rect {
-            position: tao::dpi::LogicalPosition::new(0.0, TOOLBAR_HEIGHT).into(),
+            position: tao::dpi::LogicalPosition::new(self.x, self.y).into(),
             size: LogicalSize::new(self.width, self.height).into(),
         }
     }
@@ -23,7 +63,8 @@ const TOOLBAR_TEMPLATE: &str = include_str!("../ui/toolbar.html");
 const TOOLBAR_STYLES: &str = include_str!("../ui/styles.css");
 const TOOLBAR_SCRIPT: &str = include_str!("../ui/toolbar.js");
 const NEWTAB_TEMPLATE: &str = include_str!("../ui/newtab.html");
-const SETTINGS_TEMPLATE: &str = include_str!("../ui/settings.html");
+const BROWSER_OVERLAY_SCRIPT: &str = include_str!("../ui/browser-overlay.js");
+const READER_SCRIPT: &str = include_str!("../ui/reader.js");
 const NEWTAB_LOGO_DATA_URI: &str = include_str!("../ui/logo-data-uri.txt");
 
 pub fn toolbar_html() -> String {
@@ -36,8 +77,12 @@ pub fn newtab_html() -> String {
     NEWTAB_TEMPLATE.replace("__LOGO_DATA_URI__", NEWTAB_LOGO_DATA_URI.trim())
 }
 
-pub fn settings_html() -> &'static str {
-    SETTINGS_TEMPLATE
+pub fn browser_overlay_script() -> &'static str {
+    BROWSER_OVERLAY_SCRIPT
+}
+
+pub fn reader_script() -> &'static str {
+    READER_SCRIPT
 }
 
 pub fn newtab_favicon() -> &'static str {
@@ -71,10 +116,6 @@ pub fn shell_bounds(window: &Window) -> Rect {
     }
 }
 
-pub fn settings_bounds(window: &Window) -> Rect {
-    bounds(window).rect()
-}
-
 pub fn command(raw: &str) -> Option<Value> {
     serde_json::from_str(raw).ok()
 }
@@ -98,7 +139,7 @@ mod tests {
         assert!(newtab.contains("data:image/png;base64,"));
         assert!(!newtab.contains("__LOGO_DATA_URI__"));
         assert!(!toolbar_html().contains("ntp"));
-        assert!(settings_html().contains("strict_https"));
+        assert!(browser_overlay_script().contains("strict_https"));
     }
 
     #[test]
@@ -106,5 +147,31 @@ mod tests {
         let bounds = content_bounds(1200.4, 800.6);
         assert_eq!(bounds.width, 1200.0);
         assert_eq!(bounds.height, 729.0);
+    }
+
+    #[test]
+    fn split_bounds_cover_the_content_area_without_gaps() {
+        let bounds = content_bounds(1200.0, 800.0);
+        let left = bounds.split_bounds(0.4, true);
+        let right = bounds.split_bounds(0.4, false);
+        assert_eq!(
+            left,
+            ViewBounds {
+                x: 0.0,
+                y: 72.0,
+                width: 480.0,
+                height: 728.0
+            }
+        );
+        assert_eq!(
+            right,
+            ViewBounds {
+                x: 480.0,
+                y: 72.0,
+                width: 720.0,
+                height: 728.0
+            }
+        );
+        assert_eq!(left.width + right.width, bounds.width);
     }
 }

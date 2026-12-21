@@ -32,7 +32,8 @@
 **Navigation**
 
 - Tabs, a pill-shaped address bar, back, forward, reload, home, and session restore.
-- Shortcuts: Ctrl+T, Ctrl+W, Ctrl+L, Ctrl+Tab, Ctrl+R, Alt+Left, Alt+Right, F5, F11, and F12.
+- Shortcuts: Ctrl+T, Ctrl+W, Ctrl+L, Ctrl+Tab, Ctrl+R, Ctrl+Shift+R,
+  Alt+Left, Alt+Right, F5, F11, and F12.
 
 **Privacy**
 
@@ -50,9 +51,22 @@
 **Interface**
 
 - Light and dark themes follow the Windows theme.
-- F11 toggles focus mode, hiding non-essential toolbar controls.
+- A vertical tab sidebar supports pinning, hover reveal, workspaces, tab groups,
+  and local tab filtering.
+- Split view places two tabs side by side with a draggable divider and persisted ratio.
+- Reader mode extracts article text into a lightweight local typography view.
+- Focus mode hides other tabs and the sidebar for a clean single-page view.
+- F11 toggles compact mode, hiding non-essential toolbar controls.
 - Minimal New Tab page with search and quick links.
 - The toolbar settings gear controls the privacy, HTTPS, and hibernation settings.
+
+**Local organization**
+
+- Save bookmarks with optional tags and search them locally.
+- Search the capped local visit history without a server or remote lookup.
+- Workspaces and tab groups persist in `%LOCALAPPDATA%\Francium\groups.json`.
+- Sleep a tab, other tabs, or a complete workspace through the existing hibernation
+  mechanism.
 
 ## Privacy & features
 
@@ -97,8 +111,9 @@ Microsoft's Chromium-based rendering runtime and is pre-installed on Windows 11.
 uses its own WebView2; hibernated tabs recreate their view when selected.
 
 The fixed 72-pixel toolbar and New Tab interface are HTML, CSS, and JavaScript embedded with
-`include_str!`. Rust and the UI communicate through wry's IPC handler for tabs, address-bar
-navigation, shield statistics, and settings.
+`include_str!`. Lightweight sidebar, settings, split, reader, bookmark, history, and workspace
+interfaces run inside the existing toolbar or active content WebView2. Rust and the UI communicate
+through wry's IPC handler for tabs, address-bar navigation, shield statistics, and local data.
 
 ## Keyboard shortcuts
 
@@ -109,10 +124,11 @@ navigation, shield statistics, and settings.
 | Ctrl+L | Focus and select the address bar |
 | Ctrl+Tab | Switch to the next tab |
 | Ctrl+R | Reload the active tab |
+| Ctrl+Shift+R | Toggle reader mode |
 | Alt+Left | Go back |
 | Alt+Right | Go forward |
 | F5 | Reload the active tab |
-| F11 | Toggle focus mode |
+| F11 | Toggle compact mode |
 | F12 | Open developer tools |
 
 ## Known limitations
@@ -124,6 +140,8 @@ navigation, shield statistics, and settings.
   some requests may bypass it.
 - Fingerprint noise covers selected APIs only and does not spoof the User-Agent or timezone.
 - Tab hibernation reloads the URL on wake, losing page state and that WebView's in-page history.
+- Split view requires two tabs in the same workspace and does not create a separate WebView process.
+- Reader mode is a local DOM transformation and may not extract every article layout.
 - Francium has no password manager or sync service.
 
 ## Credits
