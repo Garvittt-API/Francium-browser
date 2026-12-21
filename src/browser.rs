@@ -9,6 +9,8 @@ use wry::{PageLoadEvent, WebContext, WebView, WebViewBuilder};
 
 use crate::ui;
 
+const NEW_TAB_SESSION_URL: &str = "francium://newtab";
+
 #[derive(Debug)]
 pub enum AppEvent {
     Ui(String),
@@ -23,6 +25,7 @@ struct Tab {
     url: String,
     favicon: String,
     is_new_tab: bool,
+    bounds: ui::ContentBounds,
     webview: WebView,
 }
 
@@ -30,6 +33,7 @@ pub struct Browser {
     proxy: EventLoopProxy<AppEvent>,
     web_context: WebContext,
     shell: WebView,
+    shell_width: f64,
     ui_ready: bool,
     tabs: Vec<Tab>,
     active_id: u64,
@@ -50,6 +54,7 @@ impl Browser {
         let mut web_context = WebContext::new(Some(web_data));
 
         let ui_proxy = proxy.clone();
+        let shell_width = ui::logical_width(window);
         let shell = WebViewBuilder::new_with_web_context(&mut web_context)
             .with_html(&ui::toolbar_html())
             .with_bounds(ui::shell_bounds(window))
@@ -72,6 +77,7 @@ impl Browser {
             proxy,
             web_context,
             shell,
+            shell_width,
             ui_ready: false,
             tabs: Vec::new(),
             active_id: 0,
@@ -136,14 +142,22 @@ impl Browser {
         Ok(())
     }
 
-    pub fn resize(&self, window: &Window) -> Result<(), String> {
-        self.shell
-            .set_bounds(ui::shell_bounds(window))
-            .map_err(display_error)?;
-        for tab in &self.tabs {
-            tab.webview
-                .set_bounds(ui::bounds(window))
+    pub fn resize(&mut self, window: &Window) -> Result<(), String> {
+        let shell_width = ui::logical_width(window);
+        if self.shell_width != shell_width {
+            self.shell
+                .set_bounds(ui::shell_bounds(window))
                 .map_err(display_error)?;
+            self.shell_width = shell_width;
+        }
+        let bounds = ui::bounds(window);
+        for tab in &mut self.tabs {
+            if tab.bounds != bounds {
+                tab.webview
+                    .set_bounds(bounds.rect())
+                    .map_err(display_error)?;
+                tab.bounds = bounds;
+            }
         }
         Ok(())
     }
@@ -154,7 +168,7 @@ impl Browser {
             .iter()
             .map(|tab| {
                 if tab.is_new_tab {
-                    "about:blank"
+                    NEW_TAB_SESSION_URL
                 } else {
                     tab.url.as_str()
                 }
@@ -167,6 +181,7 @@ impl Browser {
     }
 
     pub fn hotkey(&mut self, command: &str, window: &Window) -> Result<(), String> {
+        let previous_id = self.active_id;
         match command {
             "new" => self.new_tab(window)?,
             "close-active" => self.close_tab(self.active_id, window)?,
@@ -184,12 +199,12 @@ impl Browser {
             "devtools" => self.devtools(),
             _ => {}
         }
-        self.update_visibility()?;
-        self.render()
+        self.sync_active(previous_id)
     }
 
     fn handle_ui(&mut self, raw: &str, window: &Window) -> Result<(), String> {
         let message = ui::command(raw).ok_or_else(|| "Invalid toolbar message.".to_string())?;
+        let previous_id = self.active_id;
         match message["cmd"].as_str().unwrap_or_default() {
             "new" => self.new_tab(window)?,
             "switch" => {
@@ -218,16 +233,12 @@ impl Browser {
                     let value = message["value"].as_str().unwrap_or_default().to_string();
                     if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) {
                         tab.favicon = value;
-                        if id == self.active_id {
-                            self.render()?;
-                        }
                     }
                 }
             }
             _ => return Err("Unknown toolbar command.".to_string()),
         }
-        self.update_visibility()?;
-        self.render()
+        self.sync_active(previous_id)
     }
 
     fn create_tab(&mut self, window: &Window, initial_url: Option<String>) -> Result<u64, String> {
@@ -235,18 +246,19 @@ impl Browser {
         self.next_id += 1;
         let is_new_tab = initial_url
             .as_deref()
-            .is_none_or(|url| url == "about:blank");
+            .is_none_or(|url| url == NEW_TAB_SESSION_URL || url == "about:blank");
         let url = initial_url.unwrap_or_else(|| "about:blank".to_string());
         let title = if is_new_tab {
             "New tab".to_string()
         } else {
             "Loading...".to_string()
         };
+        let bounds = ui::bounds(window);
 
         let title_proxy = self.proxy.clone();
         let url_proxy = self.proxy.clone();
         let builder = WebViewBuilder::new_with_web_context(&mut self.web_context)
-            .with_bounds(ui::bounds(window))
+            .with_bounds(bounds.rect())
             .with_visible(false)
             .with_devtools(true)
             .with_ipc_handler({
@@ -276,6 +288,7 @@ impl Browser {
             url: if is_new_tab { String::new() } else { url },
             favicon: String::new(),
             is_new_tab,
+            bounds,
             webview,
         });
         Ok(id)
@@ -289,7 +302,6 @@ impl Browser {
     fn switch_tab(&mut self, id: u64) -> Result<(), String> {
         if self.tabs.iter().any(|tab| tab.id == id) {
             self.active_id = id;
-            self.update_visibility()?;
         }
         Ok(())
     }
@@ -299,13 +311,31 @@ impl Browser {
             return Ok(());
         };
         let was_active = self.active_id == id;
-        self.tabs.remove(index);
-        if self.tabs.is_empty() {
-            self.active_id = self.create_tab(window, None)?;
-        } else if was_active {
-            self.active_id = self.tabs[index.min(self.tabs.len() - 1)].id;
+        if was_active {
+            let next_id = if self.tabs.len() == 1 {
+                self.create_tab(window, None)?
+            } else {
+                self.tabs
+                    .get(index + 1)
+                    .or_else(|| {
+                        index
+                            .checked_sub(1)
+                            .and_then(|previous| self.tabs.get(previous))
+                    })
+                    .map(|tab| tab.id)
+                    .ok_or_else(|| "Cannot select a replacement tab.".to_string())?
+            };
+            self.tabs
+                .iter()
+                .find(|tab| tab.id == next_id)
+                .ok_or_else(|| "Cannot find the replacement tab.".to_string())?
+                .webview
+                .set_visible(true)
+                .map_err(display_error)?;
+            self.active_id = next_id;
         }
-        self.update_visibility()
+        self.tabs.remove(index);
+        Ok(())
     }
 
     fn navigate(&mut self, input: &str) -> Result<(), String> {
@@ -353,7 +383,6 @@ impl Browser {
                 .position(|tab| tab.id == self.active_id)
                 .unwrap_or(0);
             self.active_id = self.tabs[(index + 1) % self.tabs.len()].id;
-            self.update_visibility()?;
         }
         Ok(())
     }
@@ -365,10 +394,26 @@ impl Browser {
     }
 
     fn update_visibility(&self) -> Result<(), String> {
-        for tab in &self.tabs {
-            tab.webview
-                .set_visible(tab.id == self.active_id)
-                .map_err(display_error)?;
+        let active = self.active_tab()?;
+        active.webview.set_visible(true).map_err(display_error)?;
+        for tab in self.tabs.iter().filter(|tab| tab.id != self.active_id) {
+            tab.webview.set_visible(false).map_err(display_error)?;
+        }
+        Ok(())
+    }
+
+    fn sync_active(&self, previous_id: u64) -> Result<(), String> {
+        if previous_id == self.active_id {
+            return self.render();
+        }
+
+        self.active_tab()?
+            .webview
+            .set_visible(true)
+            .map_err(display_error)?;
+        self.render()?;
+        if let Some(previous) = self.tabs.iter().find(|tab| tab.id == previous_id) {
+            previous.webview.set_visible(false).map_err(display_error)?;
         }
         Ok(())
     }
@@ -381,7 +426,6 @@ impl Browser {
         let state = json!({
             "active": self.active_id,
             "url": active.url,
-            "new_tab": active.is_new_tab,
             "tabs": self.tabs.iter().map(|tab| {
                 json!({
                     "id": tab.id,
@@ -449,7 +493,10 @@ fn load_session(path: &Path) -> Vec<String> {
         .flatten()
         .filter_map(Value::as_str)
         .filter(|url| {
-            *url == "about:blank" || url.starts_with("https://") || url.starts_with("http://")
+            *url == NEW_TAB_SESSION_URL
+                || *url == "about:blank"
+                || url.starts_with("https://")
+                || url.starts_with("http://")
         })
         .map(str::to_string)
         .collect()
@@ -475,5 +522,24 @@ mod tests {
             "https://duckduckgo.com/?q=francium+search"
         );
         assert_eq!(resolve_address(""), "about:blank");
+    }
+
+    #[test]
+    fn session_restores_explicit_and_legacy_new_tabs() {
+        let path =
+            std::env::temp_dir().join(format!("francium-session-{}.json", std::process::id()));
+        fs::write(
+            &path,
+            json!({ "urls": [NEW_TAB_SESSION_URL, "about:blank", "https://example.com"] })
+                .to_string(),
+        )
+        .unwrap();
+
+        let urls = load_session(&path);
+        fs::remove_file(path).unwrap();
+        assert_eq!(
+            urls,
+            vec![NEW_TAB_SESSION_URL, "about:blank", "https://example.com"]
+        );
     }
 }

@@ -4,6 +4,21 @@ use wry::{Rect, dpi::LogicalSize};
 
 pub const TOOLBAR_HEIGHT: f64 = 72.0;
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ContentBounds {
+    width: f64,
+    height: f64,
+}
+
+impl ContentBounds {
+    pub fn rect(self) -> Rect {
+        Rect {
+            position: tao::dpi::LogicalPosition::new(0.0, TOOLBAR_HEIGHT).into(),
+            size: LogicalSize::new(self.width, self.height).into(),
+        }
+    }
+}
+
 const TOOLBAR_TEMPLATE: &str = include_str!("../ui/toolbar.html");
 const TOOLBAR_STYLES: &str = include_str!("../ui/styles.css");
 const TOOLBAR_SCRIPT: &str = include_str!("../ui/toolbar.js");
@@ -15,19 +30,30 @@ pub fn toolbar_html() -> String {
         .replace("// __TOOLBAR_SCRIPT__", TOOLBAR_SCRIPT)
 }
 
-pub fn bounds(window: &Window) -> Rect {
+pub fn bounds(window: &Window) -> ContentBounds {
     let size = window.inner_size().to_logical::<f64>(window.scale_factor());
-    Rect {
-        position: tao::dpi::LogicalPosition::new(0.0, TOOLBAR_HEIGHT).into(),
-        size: LogicalSize::new(size.width, (size.height - TOOLBAR_HEIGHT).max(0.0)).into(),
+    content_bounds(size.width, size.height)
+}
+
+fn content_bounds(width: f64, height: f64) -> ContentBounds {
+    ContentBounds {
+        width: width.round(),
+        height: (height.round() - TOOLBAR_HEIGHT).max(0.0),
     }
 }
 
+pub fn logical_width(window: &Window) -> f64 {
+    window
+        .inner_size()
+        .to_logical::<f64>(window.scale_factor())
+        .width
+        .round()
+}
+
 pub fn shell_bounds(window: &Window) -> Rect {
-    let size = window.inner_size().to_logical::<f64>(window.scale_factor());
     Rect {
         position: tao::dpi::LogicalPosition::new(0.0, 0.0).into(),
-        size: LogicalSize::new(size.width, size.height).into(),
+        size: LogicalSize::new(logical_width(window), TOOLBAR_HEIGHT).into(),
     }
 }
 
@@ -50,5 +76,13 @@ mod tests {
     fn extracted_ui_assets_are_available() {
         assert!(toolbar_html().contains("--francium-accent"));
         assert!(NEWTAB_HTML.contains("Francium"));
+        assert!(!toolbar_html().contains("ntp"));
+    }
+
+    #[test]
+    fn content_bounds_round_logical_window_size_before_subtracting_toolbar() {
+        let bounds = content_bounds(1200.4, 800.6);
+        assert_eq!(bounds.width, 1200.0);
+        assert_eq!(bounds.height, 729.0);
     }
 }
