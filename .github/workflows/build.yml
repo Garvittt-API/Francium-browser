@@ -31,6 +31,7 @@ jobs:
       - name: Smoke-test build
         run: cargo build --release --features smoke-test --target-dir target\smoke
       - name: UI smoke test
+        timeout-minutes: 15
         shell: powershell
         run: |
           # The default runner screen is narrower than the browser window.

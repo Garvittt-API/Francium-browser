@@ -7,6 +7,7 @@ mod native;
 mod permissions;
 mod shields;
 mod ui;
+mod window_chrome;
 
 use std::env;
 use std::path::PathBuf;
@@ -17,6 +18,7 @@ use tao::dpi::LogicalSize;
 use tao::event::{ElementState, Event, StartCause, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
 use tao::keyboard::{KeyCode, ModifiersState};
+use tao::platform::windows::WindowBuilderExtWindows;
 use tao::window::WindowBuilder;
 
 const MB_OK: u32 = 0;
@@ -42,7 +44,11 @@ fn run() -> Result<(), String> {
     let window = WindowBuilder::new()
         .with_title("Francium")
         .with_inner_size(LogicalSize::new(1200.0, 800.0))
-        .with_min_inner_size(LogicalSize::new(600.0, 400.0))
+        .with_min_inner_size(LogicalSize::new(640.0, 420.0))
+        // Frameless; `window_chrome` owns the frame, so tao's own shadow and
+        // resize border are turned off.
+        .with_decorations(false)
+        .with_undecorated_shadow(false)
         .with_window_icon(icon::window_icon())
         .build(&event_loop)
         .map_err(|error| format!("Cannot create the browser window: {error}"))?;
@@ -62,12 +68,8 @@ fn run() -> Result<(), String> {
                 next_hibernate = Instant::now() + Duration::from_secs(60);
                 *control_flow = ControlFlow::WaitUntil(next_hibernate);
             }
-            Event::UserEvent(message) => {
-                if let Err(error) = browser.handle_event(message, &window) {
-                    show_error(&error);
-                }
-            }
-            Event::WindowEvent {
+            Event::UserEvent(AppEvent::CloseWindow)
+            | Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
@@ -75,6 +77,15 @@ fn run() -> Result<(), String> {
                     show_error(&error);
                 }
                 std::process::exit(0);
+            }
+            Event::WindowEvent {
+                event: WindowEvent::ThemeChanged(theme),
+                ..
+            } => browser.set_theme(&window, theme),
+            Event::UserEvent(message) => {
+                if let Err(error) = browser.handle_event(message, &window) {
+                    show_error(&error);
+                }
             }
             Event::WindowEvent {
                 event: WindowEvent::Resized(_),
@@ -110,7 +121,8 @@ fn keyboard_command(key: KeyCode, modifiers: ModifiersState) -> Option<&'static 
     match (control, alt, shift, key) {
         (true, false, false, KeyCode::KeyT) => Some("new"),
         (true, false, false, KeyCode::KeyW) => Some("close-active"),
-        (true, false, false, KeyCode::KeyL) => Some("focus"),
+        (true, false, false, KeyCode::KeyL) | (false, true, false, KeyCode::KeyD) => Some("focus"),
+        (true, false, true, KeyCode::KeyA) => Some("search-tabs"),
         (true, false, false, KeyCode::KeyK) => Some("search-tabs"),
         (true, false, false, KeyCode::Tab) => Some("next"),
         (true, false, true, KeyCode::KeyR) => Some("reader-toggle"),
@@ -154,6 +166,14 @@ mod tests {
         );
         assert_eq!(keyboard_command(KeyCode::KeyL, control), Some("focus"));
         assert_eq!(keyboard_command(KeyCode::Tab, control), Some("next"));
+        assert_eq!(keyboard_command(KeyCode::KeyD, alt), Some("focus"));
+        assert_eq!(
+            keyboard_command(
+                KeyCode::KeyA,
+                ModifiersState::CONTROL | ModifiersState::SHIFT
+            ),
+            Some("search-tabs")
+        );
         assert_eq!(keyboard_command(KeyCode::ArrowLeft, alt), Some("back"));
         assert_eq!(keyboard_command(KeyCode::ArrowRight, alt), Some("forward"));
         assert_eq!(

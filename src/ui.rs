@@ -2,43 +2,15 @@ use serde_json::Value;
 use tao::window::Window;
 use wry::{Rect, dpi::LogicalSize};
 
-pub const TOOLBAR_HEIGHT: f64 = 72.0;
-pub const RAIL_WIDTH: f64 = 52.0;
-pub const SIDEBAR_WIDTH: f64 = 296.0;
-/// Slim rail: the floating address bar and the framed page are inset by this.
+/// The icon rail on the left.
+pub const RAIL_WIDTH: f64 = 58.0;
+/// The tab column that `vertical_tabs` pins beside the rail.
+pub const PINNED_WIDTH: f64 = 260.0;
+/// Space between the page and the rail or window edge.
 pub const FRAME_GAP: f64 = 8.0;
-pub const RAIL_BAR_HEIGHT: f64 = 44.0;
-/// Corner radius of the framed page in the slim rail layout.
+/// Corner radius of the page.
 pub const FRAME_RADIUS: f64 = 14.0;
 pub const FIND_HEIGHT: f64 = 44.0;
-
-/// Arrangement of the chrome that stays on screen when no overlay is open.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub enum LayoutMode {
-    #[default]
-    Topbar,
-    Sidebar,
-    Rail,
-}
-
-impl LayoutMode {
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "topbar" => Some(Self::Topbar),
-            "sidebar" => Some(Self::Sidebar),
-            "rail" => Some(Self::Rail),
-            _ => None,
-        }
-    }
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Topbar => "topbar",
-            Self::Sidebar => "sidebar",
-            Self::Rail => "rail",
-        }
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ContentBounds {
@@ -46,30 +18,6 @@ pub struct ContentBounds {
     y: f64,
     width: f64,
     height: f64,
-}
-
-#[test]
-fn toolbar_bounds_switch_between_normal_and_full_overlay() {
-    let normal = toolbar_bounds(1200.0, 800.0, false);
-    let overlay = toolbar_bounds(1200.0, 800.0, true);
-    assert_eq!(
-        normal,
-        ViewBounds {
-            x: 0.0,
-            y: 0.0,
-            width: 1200.0,
-            height: 72.0
-        }
-    );
-    assert_eq!(
-        overlay,
-        ViewBounds {
-            x: 0.0,
-            y: 0.0,
-            width: 1200.0,
-            height: 800.0
-        }
-    );
 }
 
 impl ContentBounds {
@@ -83,23 +31,22 @@ impl ContentBounds {
     }
 
     pub fn split_bounds(self, ratio: f64, left: bool) -> ViewBounds {
-        let left_width = (self.width * ratio)
+        let split = (self.width * ratio)
             .round()
             .clamp(1.0, (self.width - 1.0).max(1.0));
-        if left {
-            ViewBounds {
-                x: self.x,
-                y: self.y,
-                width: left_width,
-                height: self.height,
-            }
+        let (x, width) = if left {
+            (self.x, split - FRAME_GAP / 2.0)
         } else {
-            ViewBounds {
-                x: self.x + left_width,
-                y: self.y,
-                width: (self.width - left_width).max(1.0),
-                height: self.height,
-            }
+            (
+                self.x + split + FRAME_GAP / 2.0,
+                self.width - split - FRAME_GAP / 2.0,
+            )
+        };
+        ViewBounds {
+            x,
+            y: self.y,
+            width: width.max(1.0),
+            height: self.height,
         }
     }
 }
@@ -113,8 +60,16 @@ pub struct ViewBounds {
 }
 
 impl ViewBounds {
-    pub fn size(self) -> (f64, f64) {
-        (self.width, self.height)
+    /// Physical pixel rectangle at the given DPI scale, rounded the way wry
+    /// rounds positions and sizes.
+    pub fn physical(self, scale: f64) -> (i32, i32, i32, i32) {
+        let pixels = |value: f64| (value * scale).round() as i32;
+        (
+            pixels(self.x),
+            pixels(self.y),
+            pixels(self.width),
+            pixels(self.height),
+        )
     }
 
     pub fn rect(self) -> Rect {
@@ -157,43 +112,46 @@ pub fn newtab_favicon() -> &'static str {
     NEWTAB_LOGO_DATA_URI.trim()
 }
 
-pub fn bounds(window: &Window, layout: LayoutMode, find_open: bool) -> ContentBounds {
-    layout_content_bounds(
-        logical_width(window),
-        logical_height(window),
-        layout,
-        find_open,
-    )
-}
-
-#[cfg(test)]
-fn content_bounds(width: f64, height: f64) -> ContentBounds {
-    layout_content_bounds(width, height, LayoutMode::Topbar, false)
-}
-
-/// The region left for web pages once the persistent chrome is subtracted.
+/// The region left for web pages once the rail and gaps are subtracted.
 /// Overlays do not change it: they are stacked above the pages instead.
-pub fn layout_content_bounds(
-    width: f64,
-    height: f64,
-    layout: LayoutMode,
-    find_open: bool,
-) -> ContentBounds {
-    let find = if find_open { FIND_HEIGHT } else { 0.0 };
-    let (x, y, margin) = match layout {
-        LayoutMode::Topbar => (0.0, TOOLBAR_HEIGHT + find, 0.0),
-        LayoutMode::Sidebar => (SIDEBAR_WIDTH, TOOLBAR_HEIGHT + find, 0.0),
-        LayoutMode::Rail => (
-            RAIL_WIDTH + FRAME_GAP,
-            FRAME_GAP + RAIL_BAR_HEIGHT + FRAME_GAP + find,
-            FRAME_GAP,
-        ),
+pub fn content_bounds(width: f64, height: f64, pinned: bool, find_open: bool) -> ContentBounds {
+    let x = chrome_width(pinned) + FRAME_GAP;
+    let y = if find_open {
+        FRAME_GAP + FIND_HEIGHT + FRAME_GAP
+    } else {
+        FRAME_GAP
     };
     ContentBounds {
         x,
         y,
-        width: (width.round() - x - margin).max(0.0),
-        height: (height.round() - y - margin).max(0.0),
+        width: (width.round() - x - FRAME_GAP).max(0.0),
+        height: (height.round() - y - FRAME_GAP).max(0.0),
+    }
+}
+
+pub fn chrome_width(pinned: bool) -> f64 {
+    RAIL_WIDTH + if pinned { PINNED_WIDTH } else { 0.0 }
+}
+
+/// Bounds of the single shell WebView: normally just the rail. It takes the
+/// whole client area for an overlay, and for the find bar, where it sits below
+/// the pages so that they cover all but the chrome.
+pub fn shell_bounds(
+    width: f64,
+    height: f64,
+    pinned: bool,
+    find_open: bool,
+    overlay_open: bool,
+) -> ViewBounds {
+    ViewBounds {
+        x: 0.0,
+        y: 0.0,
+        width: if overlay_open || find_open {
+            width
+        } else {
+            chrome_width(pinned).min(width)
+        },
+        height,
     }
 }
 
@@ -211,53 +169,6 @@ pub fn logical_height(window: &Window) -> f64 {
         .to_logical::<f64>(window.scale_factor())
         .height
         .round()
-}
-
-pub fn toolbar_bounds(width: f64, height: f64, overlay_open: bool) -> ViewBounds {
-    ViewBounds {
-        x: 0.0,
-        y: 0.0,
-        width,
-        height: if overlay_open { height } else { TOOLBAR_HEIGHT },
-    }
-}
-
-/// Bounds of the single toolbar WebView.
-///
-/// An open overlay needs the whole client area. So do the docked sidebar, whose
-/// chrome is L-shaped, and the slim rail, which frames the page; there the
-/// toolbar WebView sits below the pages in Z-order and the pages cover
-/// everything except the chrome.
-pub fn layout_shell_bounds(
-    width: f64,
-    height: f64,
-    layout: LayoutMode,
-    overlay_open: bool,
-    find_open: bool,
-) -> ViewBounds {
-    if overlay_open || layout != LayoutMode::Topbar {
-        return toolbar_bounds(width, height, true);
-    }
-    let mut bounds = toolbar_bounds(width, height, false);
-    if find_open {
-        bounds.height += FIND_HEIGHT;
-    }
-    bounds
-}
-
-pub fn shell_bounds(
-    window: &Window,
-    layout: LayoutMode,
-    overlay_open: bool,
-    find_open: bool,
-) -> ViewBounds {
-    layout_shell_bounds(
-        logical_width(window),
-        logical_height(window),
-        layout,
-        overlay_open,
-        find_open,
-    )
 }
 
 pub fn command(raw: &str) -> Option<Value> {
@@ -299,72 +210,36 @@ mod tests {
     }
 
     #[test]
-    fn rail_layout_frames_the_page_below_a_floating_bar() {
-        let content = layout_content_bounds(1200.0, 800.0, LayoutMode::Rail, false).view_bounds();
-        let shell = layout_shell_bounds(1200.0, 800.0, LayoutMode::Rail, false, false);
-        assert_eq!((content.x, content.y), (60.0, 60.0));
-        assert_eq!((content.width, content.height), (1132.0, 732.0));
-        assert_eq!((shell.width, shell.height), (1200.0, 800.0));
-        let finding = layout_content_bounds(1200.0, 800.0, LayoutMode::Rail, true).view_bounds();
-        assert_eq!((finding.y, finding.height), (104.0, 688.0));
+    fn the_page_is_inset_from_the_rail_and_every_edge() {
+        let page = content_bounds(1200.0, 800.0, false, false).view_bounds();
+        assert_eq!(page.physical(1.0), (66, 8, 1126, 784));
+        assert_eq!(page.physical(1.5), (99, 12, 1689, 1176));
+        let finding = content_bounds(1200.0, 800.0, false, true).view_bounds();
+        assert_eq!(finding.physical(1.0), (66, 60, 1126, 732));
+        let pinned = content_bounds(1200.0, 800.0, true, false).view_bounds();
+        assert_eq!(pinned.physical(1.0), (326, 8, 866, 784));
+        // Smaller than the chrome: never negative.
+        let tiny = content_bounds(40.0, 4.0, false, false).view_bounds();
+        assert_eq!((tiny.width, tiny.height), (0.0, 0.0));
     }
 
     #[test]
-    fn sidebar_layout_insets_content_and_covers_the_client_area() {
-        let content = layout_content_bounds(1200.0, 800.0, LayoutMode::Sidebar, false);
-        let shell = layout_shell_bounds(1200.0, 800.0, LayoutMode::Sidebar, false, false);
-        assert_eq!(
-            content.view_bounds(),
-            ViewBounds {
-                x: 296.0,
-                y: 72.0,
-                width: 904.0,
-                height: 728.0
-            }
-        );
-        assert_eq!(content.split_bounds(0.5, true).x, 296.0);
-        assert_eq!(content.split_bounds(0.5, false).x, 748.0);
-        assert_eq!((shell.width, shell.height), (1200.0, 800.0));
+    fn the_shell_is_a_rail_until_something_needs_the_window() {
+        let size = |pinned, find, overlay| {
+            shell_bounds(1200.0, 800.0, pinned, find, overlay).physical(1.0)
+        };
+        assert_eq!(size(false, false, false), (0, 0, 58, 800));
+        assert_eq!(size(true, false, false), (0, 0, 318, 800));
+        assert_eq!(size(false, false, true), (0, 0, 1200, 800));
+        assert_eq!(size(false, true, false), (0, 0, 1200, 800));
     }
 
     #[test]
-    fn find_bar_pushes_content_down_instead_of_hiding_behind_it() {
-        let content = layout_content_bounds(1200.0, 800.0, LayoutMode::Topbar, true).view_bounds();
-        let shell = layout_shell_bounds(1200.0, 800.0, LayoutMode::Topbar, false, true);
-        assert_eq!(content.y, 116.0);
-        assert_eq!(shell.height, content.y);
-    }
-
-    #[test]
-    fn content_bounds_round_logical_window_size_before_subtracting_toolbar() {
-        let bounds = content_bounds(1200.4, 800.6);
-        assert_eq!(bounds.width, 1200.0);
-        assert_eq!(bounds.height, 729.0);
-    }
-
-    #[test]
-    fn split_bounds_cover_the_content_area_without_gaps() {
-        let bounds = content_bounds(1200.0, 800.0);
-        let left = bounds.split_bounds(0.4, true);
-        let right = bounds.split_bounds(0.4, false);
-        assert_eq!(
-            left,
-            ViewBounds {
-                x: 0.0,
-                y: 72.0,
-                width: 480.0,
-                height: 728.0
-            }
-        );
-        assert_eq!(
-            right,
-            ViewBounds {
-                x: 480.0,
-                y: 72.0,
-                width: 720.0,
-                height: 728.0
-            }
-        );
-        assert_eq!(left.width + right.width, bounds.width);
+    fn split_views_share_the_page_area_with_a_gap() {
+        let content = content_bounds(1200.0, 800.0, false, false);
+        let left = content.split_bounds(0.5, true);
+        let right = content.split_bounds(0.5, false);
+        assert_eq!((left.x, left.width), (66.0, 559.0));
+        assert_eq!((right.x, right.width), (633.0, 559.0));
     }
 }

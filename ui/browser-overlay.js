@@ -7,7 +7,7 @@
   const content = $("overlay-content");
   const sidebar = $("sidebar");
   const views = {};
-  let layout = "topbar";
+  let pinned = false;
 
   $("scrim").addEventListener("click", () => send("overlay-close"));
 
@@ -71,7 +71,6 @@
     hide_cookie_banners: true,
     fingerprint_noise: true,
     glass_ui: false,
-    layout_mode: "topbar",
     vertical_tabs: false,
     tab_hibernate_minutes: 15,
     strict_https: false
@@ -81,19 +80,17 @@
     hide_cookie_banners: ["Hide cookie banners", "Hide common consent popups automatically"],
     fingerprint_noise: ["Fingerprint noise", "Subtle canvas, audio and hardware API noise"],
     strict_https: ["Strict HTTPS", "Block insecure HTTP instead of upgrading it"],
-    glass_ui: ["Glass UI", "Frosted, translucent toolbar and panels"],
-    layout_mode: ["Layout mode", "Where tabs and browser controls live"],
-    vertical_tabs: ["Vertical tabs", "Dock the tab and workspace sidebar"],
+    glass_ui: ["Glass UI", "Frosted, translucent panels"],
+    vertical_tabs: ["Vertical tabs", "Keep the tab and workspace column beside the rail"],
     tab_hibernate_minutes: ["Hibernate background tabs", "Release memory held by idle tabs"]
   };
   const OPTIONS = {
-    layout_mode: [["topbar", "Top bar"], ["sidebar", "Sidebar"], ["rail", "Slim rail"]],
     tab_hibernate_minutes: [["5", "After 5 minutes"], ["15", "After 15 minutes"],
       ["30", "After 30 minutes"], ["0", "Never"]]
   };
   const GROUPS = [
     ["Privacy & blocking", ["block_ads_trackers", "hide_cookie_banners", "fingerprint_noise", "strict_https"]],
-    ["Appearance & layout", ["glass_ui", "layout_mode", "vertical_tabs"]],
+    ["Appearance & layout", ["vertical_tabs", "glass_ui"]],
     ["Performance", ["tab_hibernate_minutes"]]
   ];
 
@@ -347,40 +344,11 @@
   let sidebarView = null;
   const buildSidebar = () => {
     let state = null;
-    const searchBox = el("label", "side-search");
-    const search = input("", "Search tabs");
-    search.id = "tab-search";
-    searchBox.append(icon("search"), search, el("kbd", "", "Ctrl+K"));
+    const head = el("header", "side-head");
+    const fresh = button("pill new-tab", "plus", "New Tab", () => send("new"));
+    head.append(el("strong", "", "Tabs"), fresh);
 
-    const badge = (tint, iconName) => {
-      const node = el("span", `badge tint-${tint}`);
-      node.append(icon(iconName));
-      return node;
-    };
-    const kpis = el("div", "kpis");
-    const kpi = (className, tint, iconName, caption) => {
-      const node = el("div", `kpi ${className}`);
-      const copy = el("div");
-      const value = el("strong");
-      copy.append(value, el("span", "", caption));
-      node.append(badge(tint, iconName), copy);
-      kpis.append(node);
-      return value;
-    };
-    const shieldValue = kpi("shield", "green", "shield", "Shield");
-    const idleValue = kpi("idle", "amber", "moon", "idle / asleep");
-
-    const quick = el("div", "quick");
-    for (const [cmd, iconName, tint, label, tip] of [["shield-open", "shield", "green", "Shield", "Privacy shield"],
-      ["sleep-others", "broom", "blue", "Clean up", "Hibernate idle tabs"],
-      ["new", "plus", "orange", "New tab", "New tab · Ctrl+T"]]) {
-      const item = button("quick-card", "", "", () => send(cmd), tip);
-      item.dataset.quick = cmd;
-      item.append(badge(tint, iconName), el("span", "", label), el("i", "dot"));
-      quick.append(item);
-    }
-
-    const section = el("div", "side-section");
+    const spaces = el("div", "spaces");
     const creator = el("form", "side-create");
     creator.hidden = true;
     const name = input("field", "Workspace name (optional)");
@@ -391,12 +359,6 @@
     confirm.setAttribute("aria-label", "Create workspace");
     confirm.append(icon("check"));
     creator.append(name, confirm);
-    const add = button("tool small", "plus", "", () => {
-      creator.hidden = !creator.hidden;
-      if (!creator.hidden) name.focus();
-    }, "New workspace");
-    add.id = "workspace-add";
-    section.append(el("span", "", "Workspaces"), add);
     creator.addEventListener("submit", event => {
       event.preventDefault();
       send("new-workspace", { name: name.value.trim() });
@@ -410,17 +372,26 @@
       }
     });
 
+    const searchBox = el("label", "side-search");
+    const search = input("", "Search tabs");
+    search.id = "tab-search";
+    searchBox.append(icon("search"), search, el("kbd", "", "Ctrl+K"));
+
     const list = el("div", "side-list");
-    const foot = el("div", "side-foot");
-    const orb = button("orb", "", "", () => send("home"), "Home");
-    orb.textContent = "F";
-    foot.append(button("side-settings", "gear", "Settings", () => send("settings")), orb);
-    sidebar.append(searchBox, kpis, quick, section, creator, list, foot);
+    const foot = el("footer", "side-foot");
+    const summary = el("span", "side-summary");
+    const tidy = button("tool small", "broom", "", () => send("sleep-others"), "Sleep other tabs");
+    tidy.id = "sleep-others";
+    const sleep = button("tool small", "moon", "", () => send("workspace-sleep"), "Sleep workspace");
+    sleep.id = "workspace-sleep";
+    foot.append(summary, tidy, sleep);
+    sidebar.append(head, spaces, creator, searchBox, list, foot);
 
     const tabRow = (tab, showWorkspace) => {
       const row = el("div", "side-tab");
       row.classList.toggle("active", tab.id === state.active);
       row.classList.toggle("hibernated", tab.hibernated);
+      row.classList.toggle("dimmed", Boolean(tab.dimmed));
       row.dataset.id = tab.id;
       const open = el("button", "side-tab-open");
       open.type = "button";
@@ -429,6 +400,9 @@
       if (chip) open.append(el("span", "chip", chip));
       if (tab.hibernated) open.append(icon("moon"));
       open.addEventListener("click", () => send("switch", { id: tab.id }));
+      row.addEventListener("auxclick", event => {
+        if (event.button === 1) send("close", { id: tab.id });
+      });
       row.addEventListener("contextmenu", event => {
         event.preventDefault();
         francium.menuPoint = { x: event.clientX, y: event.clientY };
@@ -439,59 +413,58 @@
       return row;
     };
 
+    const renderSpaces = () => {
+      const data = [state.active_workspace, state.workspaces,
+        state.tabs.map(tab => tab.workspace)];
+      if (!changed(spaces, data)) return;
+      spaces.replaceChildren();
+      for (const workspace of state.workspaces) {
+        const current = workspace === state.active_workspace;
+        const pill = button(current ? "space current" : "space", "", workspace,
+          () => send("workspace-switch", { name: workspace }));
+        pill.style.setProperty("--space", spaceColor(workspace));
+        pill.setAttribute("aria-pressed", String(current));
+        pill.append(el("span", "count",
+          state.tabs.filter(tab => tab.workspace === workspace).length));
+        spaces.append(pill);
+      }
+      const add = button("tool small", "plus", "", () => {
+        creator.hidden = !creator.hidden;
+        if (!creator.hidden) name.focus();
+      }, "New workspace");
+      add.id = "workspace-add";
+      spaces.append(add);
+    };
+
     const renderList = () => {
       const query = search.value.trim().toLocaleLowerCase();
-      const data = [query, state.active, state.active_workspace, state.workspaces,
+      const data = [query, state.active, state.active_workspace,
         state.tabs.map(tab => [tab.id, tab.title, tab.url, tab.favicon, tab.hibernated,
-          tab.workspace, tab.group])];
+          tab.dimmed, tab.workspace, tab.group])];
       if (!changed(list, data)) return;
       list.replaceChildren();
-      if (query) {
-        const matches = state.tabs.filter(tab =>
-          `${tab.title} ${tab.url} ${tab.group || ""}`.toLocaleLowerCase().includes(query));
-        for (const tab of matches.slice(0, 100)) list.append(tabRow(tab, true));
-        if (!matches.length) list.append(el("p", "empty", "No matching tabs"));
-        return;
-      }
-      for (const workspace of state.workspaces) {
-        const tabs = state.tabs.filter(tab => tab.workspace === workspace);
-        const current = workspace === state.active_workspace;
-        const row = el("div", current ? "workspace current" : "workspace");
-        const open = button("workspace-open", "", workspace,
-          () => send("workspace-switch", { name: workspace }));
-        const mark = el("span", "space-badge",
-          workspace === "Default" ? "F" : [...workspace][0]?.toLocaleUpperCase() || "W");
-        mark.style.setProperty("--space", spaceColor(workspace));
-        open.prepend(mark);
-        open.append(el("span", "count", tabs.length));
-        row.append(open);
-        if (current) {
-          row.append(button("tool small", "moon", "", () => send("workspace-sleep"),
-            "Hibernate workspace"));
-        }
-        list.append(row);
-        if (current) {
-          for (const tab of tabs) list.append(tabRow(tab, false));
-        }
-      }
+      const matches = query
+        ? state.tabs.filter(tab =>
+          `${tab.title} ${tab.url} ${tab.group || ""}`.toLocaleLowerCase().includes(query))
+        : state.tabs.filter(tab => tab.workspace === state.active_workspace);
+      const shown = matches.slice(0, 100);
+      const active = matches.find(tab => tab.id === state.active);
+      if (active && !shown.includes(active)) shown.push(active);
+      for (const tab of shown) list.append(tabRow(tab, Boolean(query)));
+      if (!matches.length) list.append(el("p", "empty", "No matching tabs"));
     };
     search.addEventListener("input", renderList);
     search.addEventListener("keydown", event => {
-      if (event.key === "Enter") {
-        const first = list.querySelector(".side-tab-open");
-        if (first) first.click();
-      }
+      if (event.key === "Enter") list.querySelector(".side-tab-open")?.click();
     });
 
     return {
       search,
       update: next => {
         state = next;
-        const blocked = (next.privacy?.ads || 0) + (next.privacy?.trackers || 0) +
-          (next.privacy?.banners || 0);
-        shieldValue.textContent = next.shield_active ? `${blocked} blocked` : "Paused";
-        const idle = next.tabs.filter(tab => tab.dimmed && !tab.hibernated).length;
-        idleValue.textContent = `${idle} / ${next.tabs.filter(tab => tab.hibernated).length}`;
+        const asleep = next.tabs.filter(tab => tab.hibernated).length;
+        summary.textContent = `${next.tabs.length} tab${next.tabs.length === 1 ? "" : "s"} · ${asleep} asleep`;
+        renderSpaces();
         renderList();
       }
     };
@@ -499,10 +472,10 @@
 
   window.showFranciumSidebar = state => {
     sidebarView ||= buildSidebar();
-    layout = state.layout;
+    pinned = state.pinned;
     sidebarView.update(state);
     sidebar.hidden = false;
-    sidebar.classList.toggle("docked", state.layout === "sidebar");
+    sidebar.classList.toggle("docked", state.pinned);
     if (state.panel === "sidebar") {
       layer.hidden = false;
       for (const view of Object.values(views)) view.node.hidden = true;
@@ -647,24 +620,29 @@
 
   // ---- Command card (the `command-open` IPC command) ----------------------
   const buildCommand = () => {
-    const node = el("section", "card card-command");
+    const node = el("section", "card-command");
     node.id = "command-card";
     node.hidden = true;
     node.setAttribute("role", "dialog");
     node.setAttribute("aria-label", "Search or enter address");
     const box = el("div", "command-box");
-    const field = input("", "Search the web or type an address / !bang");
+    const field = input("", "Search or enter an address");
     field.id = "command-input";
-    box.append(icon("search"), field);
+    const clear = button("tool small", "close", "", () => {
+      field.value = "";
+      field.focus();
+    }, "Clear");
+    clear.id = "command-clear";
+    box.append(icon("search"), field, clear);
     const row = el("div", "command-actions");
     const nav = {};
-    for (const [cmd, iconName, tip] of [["back", "back", "Back"], ["forward", "forward", "Forward"],
-      ["reload", "reload", "Reload"], ["home", "home", "Home"], ["new", "plus", "New tab"]]) {
+    for (const [cmd, iconName, tip] of [["back", "back", "Back · Alt+Left"],
+      ["forward", "forward", "Forward · Alt+Right"], ["reload", "reload", "Reload · Ctrl+R"],
+      ["home", "home", "Home"], ["bookmark-toggle", "bookmark", "Bookmark this page"]]) {
       nav[cmd] = button("tool", iconName, "", () => send(cmd), tip);
+      nav[cmd].id = `nav-${cmd}`;
       row.append(nav[cmd]);
     }
-    row.append(el("span", "spacer"),
-      button("tool", "more", "", () => send("more"), "More"));
     node.append(box, row);
     content.append(node);
     field.addEventListener("keydown", event => {
@@ -676,16 +654,25 @@
       update: next => {
         nav.back.disabled = !next.can_back;
         nav.forward.disabled = !next.can_forward;
-        if (node.hidden) field.value = next.url || "";
+        nav["bookmark-toggle"].disabled = next.is_new_tab;
+        nav["bookmark-toggle"].classList.toggle("on", Boolean(next.bookmark_active));
+        // Only when it opens, so that typing is never overwritten.
+        if (node.hidden) {
+          field.value = next.is_new_tab ? "" : next.url || "";
+          node.hidden = false;
+          field.focus();
+          field.select();
+        }
       }
     };
   };
   // ---- Visibility ---------------------------------------------------------
   window.franciumOverlayRender = state => {
-    layout = state.layout;
+    pinned = state.pinned;
     const panel = state.panel;
     layer.hidden = !panel;
-    if (panel !== "sidebar" && layout !== "sidebar") sidebar.hidden = true;
+    layer.classList.toggle("bare", panel === "notice");
+    if (panel !== "sidebar" && !pinned) sidebar.hidden = true;
     if (panel === "bookmarks") {
       views.bookmarks ||= buildLibrary();
       views.bookmarks.update(state);
@@ -706,7 +693,7 @@
   window.closeFranciumOverlay = () => {
     layer.hidden = true;
     for (const view of Object.values(views)) view.node.hidden = true;
-    if (layout !== "sidebar") {
+    if (!pinned) {
       sidebar.hidden = true;
       if (sidebarView) sidebarView.search.value = "";
     }
