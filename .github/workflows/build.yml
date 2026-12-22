@@ -9,9 +9,35 @@ on:
 jobs:
   build:
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --check
       - run: cargo test
-      - run: cargo build --release
+      - name: Check UI scripts
+        shell: pwsh
+        run: |
+          foreach ($file in Get-ChildItem ui\*.js) {
+            node --check $file.FullName
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+      - name: Release build
+        shell: powershell
+        run: .\build.ps1
+      - name: Smoke-test build
+        run: cargo build --release --features smoke-test --target-dir target\smoke
+      - name: UI smoke test
+        shell: powershell
+        run: |
+          # The default runner screen is narrower than the browser window.
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          .\scripts\ui-smoke.ps1 -Shots "$PWD\shots"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ui-smoke
+          path: shots

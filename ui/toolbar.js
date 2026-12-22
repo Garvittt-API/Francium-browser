@@ -5,7 +5,8 @@
   const emit = (cmd, extra) => raw({ cmd, ...extra });
   const send = (cmd, extra) => {
     emit(cmd, extra);
-    raw({ cmd: "ui-log", message: `click:${cmd}` });
+    const detail = cmd === "set-setting" ? `:${extra.key}=${extra.value}` : "";
+    raw({ cmd: "ui-log", message: `click:${cmd}${detail}` });
   };
   const el = (tag, className, text) => {
     const node = document.createElement(tag);
@@ -185,8 +186,20 @@
       $(id).textContent = total > 99 ? "99+" : total;
       $(id).hidden = total === 0;
     }
-    $("shield-status").textContent = next.shield_active ? "Active" : "Paused";
-    $("shield-status-dot").classList.toggle("paused", !next.shield_active);
+    const sitePaused = Boolean(next.site_paused);
+    $("shield-status").textContent = sitePaused ? "Paused on this site"
+      : next.shield_active ? "Active" : "Paused";
+    $("shield-status-dot").classList.toggle("paused", sitePaused || !next.shield_active);
+    const toggle = $("shield-exception");
+    toggle.setAttribute("aria-checked", String(sitePaused));
+    toggle.disabled = !next.site_origin;
+    $("shield-site").textContent = next.site_origin
+      ? `${new URL(next.site_origin).host} (reload to apply)` : "Open a website first";
+    for (const id of ["shield", "rail-shield"]) {
+      $(id).classList.toggle("site-paused", sitePaused);
+      $(id).dataset.tip = sitePaused ? "Paused on this site"
+        : id === "shield" ? "Privacy shield" : "Shield";
+    }
   };
 
   window.updateState = next => {
@@ -256,6 +269,12 @@
   for (const button of document.querySelectorAll("button[data-cmd]")) {
     button.addEventListener("click", () => send(button.dataset.cmd));
   }
+
+  $("shield-exception").addEventListener("click", () => {
+    if (state?.site_origin) {
+      send("set-site-exception", { origin: state.site_origin, enabled: !state.site_paused });
+    }
+  });
 
   // ---- Address, find, zoom, notices --------------------------------------
   address.addEventListener("focus", () => address.select());

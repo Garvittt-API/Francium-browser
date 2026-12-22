@@ -188,6 +188,56 @@ function Test-Framed([int]$top = 60) {
 }
 function Read-Settings { Get-Content (Join-Path $data 'Francium\settings.json') -Raw | ConvertFrom-Json }
 
+# ---- Web page helpers -------------------------------------------------------
+# The visible page only; hidden tabs report visibilityState "hidden".
+function Page-Target {
+    Get-Targets | Where-Object { $_.webSocketDebuggerUrl -ne $script:shellSocket } | Where-Object {
+        (Invoke-Cdp $_.webSocketDebuggerUrl 'document.visibilityState') -eq 'visible'
+    } | Select-Object -First 1
+}
+function Page-Js([string]$expression) {
+    $target = Page-Target
+    if ($target) { Invoke-Cdp $target.webSocketDebuggerUrl $expression }
+}
+function Go([string]$url, [string]$expect) {
+    Click '#address'
+    [void](Js "(()=>{const a=document.getElementById('address');a.value='$url';a.focus();return 1})()")
+    Press @(0x0D)
+    if ($expect) {
+        [void](Wait-Until { (Page-Js "location.href.includes('$expect') && document.readyState==='complete'") -eq $true } 20000)
+        Start-Sleep -Milliseconds 800
+    }
+}
+function Click-Page([string]$selector) {
+    $find = "(()=>{const e=document.querySelector('$selector');if(!e)return '';e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect();return (r.x+r.width/2)+','+(r.y+r.height/2)})()"
+    [void](Wait-Until { (Page-Js $find) -ne '' } 8000)
+    $value = Page-Js $find
+    if (-not $value) { throw "Page element not found: $selector" }
+    $x, $y = $value.Split(',') | ForEach-Object { [double]::Parse($_, [Globalization.CultureInfo]::InvariantCulture) }
+    $view = (Get-Pages)[0]
+    $point = New-Object Native+POINT
+    [void][Native]::ClientToScreen($script:window, [ref]$point)
+    [void][Native]::SetCursorPos($point.X + $view.X + [int]($x * $script:scale), $point.Y + $view.Y + [int]($y * $script:scale))
+    Start-Sleep -Milliseconds 150
+    [Native]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 60
+    [Native]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 900
+}
+function State([string]$expression) { Js "window.francium.state().$expression" }
+function Read-Data([string]$file) {
+    $path = Join-Path $data "Francium\$file"
+    if (Test-Path $path) { Get-Content $path -Raw | ConvertFrom-Json }
+}
+function Send-Tracker {
+    [void](Page-Js "fetch('https://www.google-analytics.com/collect',{mode:'no-cors'}).catch(()=>1);1")
+    Start-Sleep -Seconds 2
+}
+function Downloads-Json { @((Read-Data 'downloads.json').downloads) }
+function Add-Link([string]$href, [string]$name) {
+    [void](Page-Js "(()=>{document.getElementById('dl')?.remove();const a=document.createElement('a');a.id='dl';a.textContent='download link';a.href=$href;$(if ($name) { "a.download='$name';" })a.style.cssText='position:fixed;left:40px;top:40px;font-size:30px;z-index:2147483647;background:#fff';document.body.append(a);return 1})()")
+}
+
 # ---- Run --------------------------------------------------------------------
 $data = Join-Path ([IO.Path]::GetTempPath()) ("francium-smoke-" + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $data, $Shots -Force | Out-Null
@@ -322,11 +372,11 @@ try {
     Click '#more'
     Click '#more-menu [data-cmd="split-toggle"]'
     Test-Closed 'More > Split view'
-    Check 'split view shows two pages' (Wait-Until { (Get-Pages).Count -eq 2 }) "pages=$((Get-Pages).Count)"
+    Check 'split view shows two pages' (Wait-Until { @(Get-Pages).Count -eq 2 }) "pages=$(@(Get-Pages).Count)"
     Shot '13-split'
     Click '#more'
     Click '#more-menu [data-cmd="split-toggle"]'
-    Check 'split view closes' (Wait-Until { (Get-Pages).Count -eq 1 })
+    Check 'split view closes' (Wait-Until { @(Get-Pages).Count -eq 1 })
 
     # 5. Tab strip, context menu, find bar, keyboard.
     $count = [int](Js "document.querySelectorAll('.tab').length")
@@ -357,8 +407,191 @@ try {
     [void](Invoke-Cdp $page.webSocketDebuggerUrl "window.ipc.postMessage(JSON.stringify({cmd:'set-setting',key:'block_ads_trackers',value:false}))")
     Start-Sleep -Seconds 1
     Check 'page IPC cannot change settings' ((Read-Settings).block_ads_trackers -eq $true)
+    [void](Invoke-Cdp $page.webSocketDebuggerUrl "window.ipc.postMessage(JSON.stringify({cmd:'set-site-exception',origin:'https://evil.example',enabled:true}))")
+    Start-Sleep -Seconds 1
+    Check 'page IPC cannot add a shield exception' (-not (Test-Path (Join-Path $data 'Francium\exceptions.json')))
 
-    # 7. Clean shutdown and persisted state.
+    # 7. Per-site shield exceptions (real clicks on the switch and reload).
+    $reload = '#bar [data-cmd="reload"]'
+    Go 'https://example.com' 'example.com'
+    $before = [int](State 'privacy.trackers')
+    Send-Tracker
+    Check 'shield counts a tracker request on example.com' ([int](State 'privacy.trackers') -eq $before + 1) "$before -> $(State 'privacy.trackers')"
+    Click '#shield'
+    Test-OverlayOpen 'shield popover on a site' '#shield-exception'
+    Click '#shield-exception'
+    $saved = Wait-Until { @((Read-Data 'exceptions.json').ads) -contains 'https://example.com' }
+    $file = Read-Data 'exceptions.json'
+    Check 'switch writes the origin to ads, trackers and cookies' ($saved -and @($file.trackers) -contains 'https://example.com' -and @($file.cookies) -contains 'https://example.com') ($file | ConvertTo-Json -Compress)
+    Check 'popover says paused on this site' (Wait-Until { (Js "document.getElementById('shield-status').textContent") -eq 'Paused on this site' })
+    Check 'shield button shows the paused dot' (Js "document.getElementById('shield').classList.contains('site-paused')")
+    Shot '20-shield-exception'
+    Press @(0x1B)
+    Click $reload
+    Start-Sleep -Seconds 3
+    $before = [int](State 'privacy.trackers')
+    Send-Tracker
+    Send-Tracker
+    Check 'after reload the count stops increasing on that origin' ([int](State 'privacy.trackers') -eq $before) "$before -> $(State 'privacy.trackers')"
+    Go 'https://example.org' 'example.org'
+    $before = [int](State 'privacy.trackers')
+    Send-Tracker
+    Check 'another origin is still blocked and counted' ([int](State 'privacy.trackers') -eq $before + 1) "$before -> $(State 'privacy.trackers')"
+    Check 'a page with the same title as the last one does not stay Loading' (Wait-Until { (Js "document.querySelector('.tab.active .tab-title').textContent") -eq 'Example Domain' })
+    Check 'shield is not paused on the other origin' (-not (Js "document.getElementById('shield').classList.contains('site-paused')"))
+    Click '#settings'
+    Check 'settings lists the exception' ((Js "document.querySelector('.exception .row-title')?.textContent") -eq 'https://example.com')
+    Click '.exception button'
+    Check 'Remove deletes the exception' (Wait-Until { @((Read-Data 'exceptions.json').ads).Count -eq 0 })
+    Shot '21-settings-exceptions'
+    Press @(0x1B)
+    Go 'https://example.com' 'example.com'
+    $before = [int](State 'privacy.trackers')
+    Send-Tracker
+    Check 'blocking resumes after Remove' ([int](State 'privacy.trackers') -eq $before + 1)
+
+    # 8. F12 Eruda and More > Developer tools.
+    Click-Page 'body'
+    Press @(0x7B)
+    Check 'F12 from the page opens Eruda' (Wait-Until { (Page-Js "typeof window.eruda==='object' && !!document.getElementById('eruda')") -eq $true })
+    Shot '22-eruda'
+    Press @(0x7B)
+    Start-Sleep -Seconds 1
+    Click '#more'
+    Click '#more-menu [data-cmd="devtools"]'
+    Check 'More > Developer tools opens Eruda' (Wait-Until { (Page-Js "!!document.getElementById('eruda')") -eq $true })
+    Click '#more'
+    Click '#more-menu [data-cmd="devtools"]'
+    Check 'More > Developer tools closes Eruda' (Wait-Until { (Page-Js "!document.getElementById('eruda')") -eq $true })
+
+    # 9. Downloads.
+    $folder = Join-Path $env:USERPROFILE 'Downloads'
+    $zip = "'https://github.com/Garvittt-API/Francium-browser/archive/refs/heads/main.zip'"
+    Add-Link $zip
+    Click-Page '#dl'
+    Check 'clicking a .zip link downloads it' (Wait-Until { @(Downloads-Json | Where-Object { $_.status -eq 'done' }).Count -eq 1 } 30000) ((Downloads-Json) | ConvertTo-Json -Compress)
+    $first = (Downloads-Json)[0]
+    Check 'the file is in the Downloads folder' (($first.path -like "$folder\*.zip") -and (Test-Path $first.path)) $first.path
+    Click-Page '#dl'
+    Check 'a second copy is numbered (1)' (Wait-Until { @(Downloads-Json | Where-Object { $_.status -eq 'done' -and $_.filename -like '* (1).zip' }).Count -eq 1 } 30000) (((Downloads-Json).filename) -join ', ')
+
+    Add-Link 'URL.createObjectURL(new Blob([`echo hi`]))' 'sample.bat'
+    $bat = Join-Path $folder 'sample.bat'
+    Click-Page '#dl'
+    Check 'a .bat download asks first' (Wait-Until { (State 'prompt.type') -eq 'download' })
+    Check 'Discard has keyboard focus' (Wait-Until { (Js "document.activeElement.dataset.choice") -eq 'discard' })
+    Shot '23-download-warning'
+    Press @(0x1B)
+    Check 'Escape discards' (Wait-Until { @(Downloads-Json | Where-Object { $_.status -eq 'discarded' }).Count -eq 1 })
+    Start-Sleep -Seconds 2
+    Check 'the discarded file does not exist' (-not (Test-Path $bat))
+    Click-Page '#dl'
+    Check 'the warning appears again' (Wait-Until { (State 'prompt.type') -eq 'download' })
+    Click '[data-choice="keep"]'
+    Check 'Keep saves the file' (Wait-Until { (Test-Path $bat) -and @(Downloads-Json | Where-Object { $_.filename -eq 'sample.bat' -and $_.status -eq 'done' }).Count -eq 1 } 15000) (((Downloads-Json) | ForEach-Object { "$($_.filename)=$($_.status)" }) -join ', ')
+
+    $results.Add("INFO  after Keep: $((Get-ChildItem $folder | ForEach-Object { "$($_.Name) $($_.Length)" }) -join ', ')")
+    Add-Link "'https://registry.npmjs.org/typescript/-/typescript-5.6.3.tgz'"
+    Click-Page '#dl'
+    Check 'a download with a known size records it' (Wait-Until { @(Downloads-Json | Where-Object { $_.filename -like 'typescript*' -and $_.status -eq 'done' -and $_.total -gt 0 }).Count -eq 1 } 60000)
+
+    Add-Link "'https://proof.ovh.net/files/10Gb.dat'"
+    Click-Page '#dl'
+    [void](Wait-Until { [long](State "downloads.find(d=>d.filename.startsWith('10Gb'))?.received") -gt 0 } 120000)
+    Click '#downloads'
+    Start-Sleep -Seconds 2
+    $one = [long](State "downloads.find(d=>d.filename.startsWith('10Gb'))?.received")
+    Start-Sleep -Seconds 2
+    $two = [long](State "downloads.find(d=>d.filename.startsWith('10Gb'))?.received")
+    $percent = Js "document.querySelector('.download[data-status=downloading] .row-sub')?.textContent"
+    Check 'the panel reports progress' ($two -gt $one -and $percent -match '%') "$one -> $two bytes; $percent"
+    Shot '24-download-progress'
+    Click '[data-action="cancel"]'
+    Check 'Cancel stops the download' (Wait-Until { @(Downloads-Json | Where-Object { $_.status -eq 'cancelled' }).Count -eq 1 } 10000) (((Downloads-Json) | ForEach-Object { "$($_.filename)=$($_.status)" }) -join ', ')
+    Check 'the cancelled file is not left in Downloads' (Wait-Until { -not (Get-ChildItem $folder -Filter '10Gb*') } 8000)
+    $count = @(Downloads-Json).Count
+    Click '#downloads-card [data-action="remove"]'
+    Check 'Remove drops one entry' (Wait-Until { @(Downloads-Json).Count -eq $count - 1 })
+    Shot '25-downloads'
+    Click '#downloads-card button[aria-label="Show in folder"]'
+    $shellApp = New-Object -ComObject Shell.Application
+    $opened = Wait-Until { @($shellApp.Windows() | Where-Object { $_.LocationURL -like '*Downloads*' }).Count -gt 0 } 10000
+    Check 'Show in folder opens Explorer at Downloads' $opened
+    $shellApp.Windows() | Where-Object { $_.LocationURL -like '*Downloads*' } | ForEach-Object { $_.Quit() }
+    Start-Sleep -Seconds 1
+    [void][Native]::SetForegroundWindow($window)
+    Press @(0x1B)
+
+    # 10. PDF.
+    $count = @(Downloads-Json).Count
+    Go 'https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf'
+    Start-Sleep -Seconds 7
+    Shot '26-pdf'
+    Check 'the PDF opens in the built-in viewer, not as a download' (@(Downloads-Json).Count -eq $count -and (State 'url') -like '*dummy.pdf') "tab='$(Js "document.querySelector('.tab.active .tab-title')?.textContent")'"
+
+    # 11. Error page.
+    Go 'https://example.com' 'example.com'
+    Go 'https://nonexistent.invalid/'
+    Check 'an unknown host shows the Francium error page' (Wait-Until { (Page-Js "document.getElementById('error-url')?.textContent") -eq 'https://nonexistent.invalid/' } 15000)
+    Start-Sleep -Seconds 1
+    Shot '27-error-page'
+    Click-Page '#retry-btn'
+    Check 'Retry reloads and shows the error again' (Wait-Until { (Page-Js "!!document.getElementById('retry-btn')") -eq $true } 15000)
+    Click '#back'
+    Check 'Back leaves the error page' (Wait-Until { (Page-Js 'location.href') -like '*example.com*' } 15000) (Page-Js 'location.href')
+
+    # 12. Permissions.
+    $button = '#notifications'
+    Go 'https://permission.site' 'permission.site'
+    Click-Page $button
+    Check 'notification request shows the Francium card' (Wait-Until { (State 'prompt.type') -eq 'permission' })
+    Shot '28-permission-card'
+    Press @(0x1B)
+    Check 'Escape denies' (Wait-Until { (Page-Js 'Notification.permission') -ne 'granted' -and (State 'prompt') -eq $null })
+    Check 'Escape remembers nothing' (-not (Read-Data 'permissions.json'))
+    Click $reload; Start-Sleep -Seconds 3
+    Click-Page $button
+    [void](Wait-Until { (State 'prompt.type') -eq 'permission' })
+    Click '[data-choice="once"]'
+    Check 'Allow once grants' (Wait-Until { (Page-Js 'Notification.permission') -eq 'granted' }) (Page-Js 'Notification.permission')
+    Check 'Allow once remembers nothing' (-not (Read-Data 'permissions.json'))
+    Click $reload; Start-Sleep -Seconds 3
+    Click-Page $button
+    Check 'Allow once asks again after reload' (Wait-Until { (State 'prompt.type') -eq 'permission' })
+    Click '[data-choice="site"]'
+    Check 'Allow on this site is saved' (Wait-Until { (Read-Data 'permissions.json').notifications.'https://permission.site' -eq 'allow' })
+    Click $reload; Start-Sleep -Seconds 3
+    Click-Page $button
+    Start-Sleep -Seconds 2
+    Check 'a saved site is granted without asking' ((State 'prompt') -eq $null -and (Page-Js 'Notification.permission') -eq 'granted') (Page-Js 'Notification.permission')
+    Shot '29-notification-granted'
+
+    $row = "document.querySelector('.permission .row-title')"
+    Click '#settings'
+    Check 'settings lists the saved permission' (Wait-Until { (Js "$row`?.textContent") -eq 'https://permission.site' })
+    [void](Js "document.querySelector('.permission button').scrollIntoView({block:'center'})")
+    Start-Sleep -Milliseconds 500
+    Shot '29b-settings-permissions'
+    Click '.permission button'
+    Check 'Remove deletes the saved permission' (Wait-Until { -not (Read-Data 'permissions.json').notifications.'https://permission.site' })
+    Check 'the list shows its empty state' (Wait-Until { (Js "document.body.textContent.includes('No saved site permissions.')") -and -not (Js "!!$row") })
+    Press @(0x1B)
+    Click $reload; Start-Sleep -Seconds 3
+    Click-Page $button
+    Check 'a removed site is asked again' (Wait-Until { (State 'prompt.type') -eq 'permission' })
+    Press @(0x1B)
+
+    foreach ($name in 'camera', 'microphone', 'location', 'read-text') {
+        Click $reload; Start-Sleep -Seconds 3
+        Click-Page "#$name"
+        Start-Sleep -Seconds 3
+        Shot "30-native-$name"
+        $results.Add("INFO  $name class='$(Page-Js "document.getElementById('$name').className")' card=$(State 'prompt.type')")
+        Press @(0x1B)
+        Start-Sleep -Seconds 1
+    }
+
+    # 13. Clean shutdown and persisted state.
     [void][Native]::PostMessage($window, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
     $exited = $process.WaitForExit(10000)
     Check 'WM_CLOSE exits within 10s' $exited
@@ -374,12 +607,16 @@ finally {
     $log = Join-Path $data 'Francium\ui.log'
     if (Test-Path $log) {
         $entries = Get-Content $log
-        foreach ($click in 'click:settings', 'click:downloads-open', 'click:sidebar-toggle', 'click:more', 'click:shield-open') {
+        foreach ($click in 'click:settings', 'click:downloads-open', 'click:sidebar-toggle', 'click:more', 'click:shield-open',
+            'click:set-site-exception', 'click:set-setting:layout_mode=rail', 'click:set-setting:glass_ui=true',
+            'click:devtools', 'eruda:on', 'eruda:off', 'find:open') {
             Check "ui.log records $click" ($entries -contains $click)
         }
         $errors = @($entries | Where-Object { $_ -match '^(page-)?error:' })
         Check 'ui.log has no errors' ($errors.Count -eq 0) (($errors | Select-Object -First 5) -join ' / ')
         Copy-Item $log (Join-Path $Shots 'ui.log') -Force
+        $diag = Join-Path ([IO.Path]::GetTempPath()) 'francium-diag.txt'
+        if (Test-Path $diag) { Copy-Item $diag $Shots -Force }
     }
     else { Check 'ui.log exists' $false }
     if ($process -and -not $process.HasExited) { Stop-Process -Id $process.Id -Force }

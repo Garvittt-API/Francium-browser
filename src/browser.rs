@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::os::windows::process::CommandExt;
@@ -15,59 +15,16 @@ use wry::{
     PageLoadEvent, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows,
 };
 
+use crate::downloads::{self, DownloadEntry};
+use crate::native::{self, PermissionRequests, ScriptId, Transfers};
+use crate::permissions::Permissions;
+use crate::shields::{ShieldExceptions, web_origin};
 use crate::ui::{self, LayoutMode};
 
 const NEW_TAB_SESSION_URL: &str = "francium://newtab";
 const NEW_TAB_PAGE_TITLE: &str = "New tab - Francium";
 const PRIVACY_SCRIPT: &str = include_str!("../ui/privacy.js");
 const ERUDA_SCRIPT: &str = include_str!("../ui/vendor/eruda.min.js");
-// TODO: Navigation failure handling with custom error page requires
-// lower-level WebView2 ICoreWebView2.NavigationFailed event access,
-// which is not exposed through wry 0.58.2's high-level API.
-// The error-page.html is reserved for future use with raw COM interface.
-// For now, Chromium's default error page will be shown on navigation failures,
-// and obvious invalid input is handled in the navigation handler below.
-const ERROR_PAGE_HTML: &str = include_str!("../ui/error-page.html");
-const CONTENT_SHORTCUTS_SCRIPT: &str = include_str!("../ui/content-shortcuts.js");
-// Per-site shield exceptions
-const SHIELD_EXCEPTIONS_JSON: &str = include_str!("../ui/shield-exceptions.json.template");
-
-/// Load exceptions from %LOCALAPPDATA%\Francium\exceptions.json.
-fn load_exceptions() -> Vec<String> {
-    let path = std::env::var_os("LOCALAPPDATA")
-        .map(|base| {
-            let base = base.to_string_lossy().trim_end().to_string();
-            std::path::Path::new(&base).join("Francium").join("exceptions.json")
-        })
-        .unwrap_or_else(|| std::path::Path::new("exceptions.json").to_path_buf());
-    if !path.exists() {
-        return Vec::new();
-    }
-    let content = match std::fs::read_to_string(&path) {
-        Ok(c) => c,
-        Err(_) => return Vec::new(),
-    };
-    let value: serde_json::Value = match serde_json::from_str(&content) {
-        Ok(v) => v,
-        Err(_) => return Vec::new(),
-    };
-    value.get("exceptions")
-        .and_then(|v| v.as_array())
-        .map(|arr| arr.iter().filter_map(|x| x.as_str().map(String::from)).collect())
-        .unwrap_or_default()
-}
-
-/// Save exceptions to %LOCALAPPDATA%\Francium\exceptions.json.
-fn save_exceptions(exceptions: &[String]) {
-    let path = std::env::var_os("LOCALAPPDATA")
-        .map(|base| {
-            let base = base.to_string_lossy().trim_end().to_string();
-            std::path::Path::new(&base).join("Francium").join("exceptions.json")
-        })
-        .unwrap_or_else(|| std::path::Path::new("exceptions.json").to_path_buf());
-    let value = serde_json::json!({ "exceptions": serde_json::to_value(exceptions).unwrap() });
-    let _ = std::fs::write(&path, serde_json::to_string_pretty(&value).unwrap_or_default());
-}
 const AD_HOSTS: &[&str] = &[
     "doubleclick.net",
     "googlesyndication.com",
@@ -130,16 +87,38 @@ pub enum AppEvent {
     PageTitle(u64, String),
     UpgradeHttp(u64, String),
     BlockHttp(u64, String),
-    DownloadStarted(String, PathBuf),
-    DownloadCompleted(String, Option<PathBuf>, bool),
+    DownloadStarted(u64, DownloadEntry),
+    /// Download id, bytes received, total bytes (zero if unknown).
+    DownloadProgress(u64, u64, u64),
+    /// Download id, final status, bytes received.
+    DownloadEnded(u64, &'static str, u64),
+    /// Ask a kept download whether it has finished.
+    CheckDownload(u64),
+    PermissionAsked {
+        request: u64,
+        tab: u64,
+        url: String,
+        name: &'static str,
+    },
+    /// A navigation failed and the error page was shown.
+    LoadFailed(i32),
 }
 
-#[derive(Clone, Debug)]
-struct DownloadEntry {
-    url: String,
-    filename: String,
-    path: Option<PathBuf>,
-    status: String,
+/// A question shown in the toolbar overlay. Dismissing it gives the safe
+/// answer: discard the file, or deny the permission this once.
+struct Prompt {
+    key: u64,
+    question: Question,
+}
+
+enum Question {
+    Download(u64),
+    Permission {
+        request: u64,
+        tab: u64,
+        origin: String,
+        name: &'static str,
+    },
 }
 
 struct Tab {
@@ -161,6 +140,8 @@ struct Tab {
     last_active: Instant,
     privacy: PrivacyStats,
     webview: Option<WebView>,
+    /// The document-created script that carries later shield exceptions.
+    exception_script: ScriptId,
 }
 
 impl Tab {
@@ -240,7 +221,8 @@ fn webview_builder(context: &mut WebContext) -> WebViewBuilder<'_> {
         // The first two switches are wry's defaults, which this call would otherwise replace.
         Ok(port) => builder.with_additional_browser_args(format!(
             "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
-             --autoplay-policy=no-user-gesture-required --remote-debugging-port={port}"
+             --autoplay-policy=no-user-gesture-required --use-fake-device-for-media-stream \
+             --remote-debugging-port={port}"
         )),
         Err(_) => builder,
     };
@@ -252,6 +234,8 @@ pub struct Browser {
     web_context: WebContext,
     shell: WebView,
     shell_bounds: Option<ui::ViewBounds>,
+    /// Logical client size at the last layout pass.
+    client_size: (f64, f64),
     find_open: bool,
     ui_ready: bool,
     compact_mode: bool,
@@ -278,6 +262,16 @@ pub struct Browser {
     zoom_origins: BTreeMap<String, f64>,
     downloads_file: PathBuf,
     downloads: Vec<DownloadEntry>,
+    transfers: Transfers,
+    /// WebViews of closed tabs that are kept until their downloads finish.
+    retired: Vec<(u64, WebView)>,
+    exceptions_file: PathBuf,
+    exceptions: ShieldExceptions,
+    permissions_file: PathBuf,
+    permissions: Permissions,
+    permission_requests: PermissionRequests,
+    prompts: VecDeque<Prompt>,
+    last_prompt: u64,
     split_view: Option<SplitView>,
     closed_tabs: Vec<ClosedTab>,
     fingerprint_seed: u32,
@@ -448,6 +442,13 @@ impl Browser {
         let mut groups = load_groups(&groups_file)?;
         let bookmarks = load_bookmarks(&bookmarks_file)?;
         let history = load_history(&history_file)?;
+        let exceptions_file = data_directory.join("exceptions.json");
+        let exceptions = ShieldExceptions::from_value(&load_optional_json(&exceptions_file));
+        let permissions_file = data_directory.join("permissions.json");
+        let permissions = Permissions::from_value(&load_optional_json(&permissions_file));
+        let downloads = downloads::load(&downloads_file)?;
+        let transfers =
+            Transfers::starting_after(downloads.last().map_or(0, |download| download.id));
         let zoom_origins = load_zoom(&zoom_file)?;
         let fingerprint_seed = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -487,6 +488,7 @@ impl Browser {
             web_context,
             shell,
             shell_bounds: Some(initial_bounds),
+            client_size: (ui::logical_width(window), ui::logical_height(window)),
             find_open: false,
             ui_ready: false,
             compact_mode: false,
@@ -510,8 +512,17 @@ impl Browser {
             bookmarks,
             history,
             zoom_origins,
-            downloads_file: downloads_file.clone(),
-            downloads: load_downloads(&downloads_file)?,
+            downloads_file,
+            downloads,
+            transfers,
+            retired: Vec::new(),
+            exceptions_file,
+            exceptions,
+            permissions_file,
+            permissions,
+            permission_requests: PermissionRequests::default(),
+            prompts: VecDeque::new(),
+            last_prompt: 0,
             split_view: None,
             closed_tabs: Vec::new(),
             fingerprint_seed,
@@ -621,6 +632,15 @@ impl Browser {
                                 let _ = webview.zoom(zoom);
                             }
                         }
+                        // Two pages with the same title raise no title event.
+                        if tab.title == "Loading..."
+                            && let Some(webview) = &tab.webview
+                        {
+                            let title = native::document_title(webview);
+                            if !title.is_empty() {
+                                tab.title = title;
+                            }
+                        }
                         update_ui = id == self.active_id;
                     }
                     if let Some(tab) = self.tabs.iter().find(|tab| tab.id == id)
@@ -672,33 +692,36 @@ impl Browser {
                 }
             }
             AppEvent::BlockHttp(id, url) => self.block_http(id, &url)?,
-            AppEvent::DownloadStarted(url, path) => {
-                let filename = path
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .unwrap_or("download")
-                    .to_string();
-                self.downloads.push(DownloadEntry {
-                    url,
-                    filename,
-                    path: Some(path),
-                    status: "downloading".to_string(),
-                });
-                self.save_downloads()?;
-                self.render()?;
-            }
-            AppEvent::DownloadCompleted(url, path, success) => {
-                if let Some(entry) = self
-                    .downloads
-                    .iter_mut()
-                    .rev()
-                    .find(|entry| entry.url == url)
-                {
-                    entry.path = path;
-                    entry.status = if success { "done" } else { "cancelled" }.to_string();
+            AppEvent::DownloadStarted(tab, entry) => self.download_started(tab, entry)?,
+            AppEvent::DownloadProgress(id, received, total) => {
+                if let Some(entry) = self.downloads.iter_mut().find(|entry| entry.id == id) {
+                    entry.received = received;
+                    entry.total = total;
+                    self.render()?;
                 }
-                self.save_downloads()?;
-                self.render()?;
+            }
+            AppEvent::DownloadEnded(id, status, received) => {
+                self.download_ended(id, status, received)?;
+            }
+            AppEvent::CheckDownload(id) => {
+                if let Some((status, received)) = self.transfers.outcome(id) {
+                    self.download_ended(id, status, received)?;
+                } else if self
+                    .downloads
+                    .iter()
+                    .any(|entry| entry.id == id && entry.is_active())
+                {
+                    self.check_download_later(id);
+                }
+            }
+            AppEvent::PermissionAsked {
+                request,
+                tab,
+                url,
+                name,
+            } => self.permission_asked(request, tab, &url, name)?,
+            AppEvent::LoadFailed(status) => {
+                append_ui_log(&self.ui_log_file, &format!("load-failed:{status}"))?;
             }
         }
         Ok(())
@@ -738,9 +761,17 @@ impl Browser {
         }
         self.layout_tab_views()?;
         self.shape_tab_views(layout, window.scale_factor())?;
+        self.client_size = (ui::logical_width(window), ui::logical_height(window));
+        self.apply_shell()
+    }
 
+    /// Sizes and stacks the toolbar. Separate so that questions raised by a
+    /// page, which arrive without a window at hand, can still be shown.
+    fn apply_shell(&mut self) -> Result<(), String> {
+        let layout = self.layout();
         let overlay = self.panel.is_overlay();
-        let target = ui::shell_bounds(window, layout, overlay, self.find_open);
+        let (width, height) = self.client_size;
+        let target = ui::layout_shell_bounds(width, height, layout, overlay, self.find_open);
         if self.shell_bounds != Some(target) {
             self.shell
                 .set_bounds(target.rect())
@@ -804,14 +835,16 @@ impl Browser {
         let now = Instant::now();
         let mut hibernated = false;
         for tab in &mut self.tabs {
-            if should_hibernate_tab(
-                tab.id == self.active_id,
-                tab.visible,
-                tab.is_new_tab,
-                tab.last_active,
-                now,
-                idle_for,
-            ) && tab.webview.take().is_some()
+            if !self.transfers.is_busy(tab.id)
+                && should_hibernate_tab(
+                    tab.id == self.active_id,
+                    tab.visible,
+                    tab.is_new_tab,
+                    tab.last_active,
+                    now,
+                    idle_for,
+                )
+                && tab.webview.take().is_some()
             {
                 tab.visible = false;
                 hibernated = true;
@@ -843,7 +876,237 @@ impl Browser {
     }
 
     fn save_downloads(&self) -> Result<(), String> {
-        save_downloads(&self.downloads_file, &self.downloads)
+        downloads::save(&self.downloads_file, &self.downloads)
+    }
+
+    fn download_started(&mut self, tab: u64, entry: DownloadEntry) -> Result<(), String> {
+        if entry.status == downloads::PENDING {
+            self.ask(Question::Download(entry.id));
+        }
+        self.downloads.push(entry);
+        downloads::trim(&mut self.downloads);
+        self.save_downloads()?;
+
+        // The navigation became a download, so no page is going to arrive.
+        if let Some(tab) = self.tabs.iter_mut().find(|item| item.id == tab)
+            && tab.title == "Loading..."
+            && let Some(webview) = &tab.webview
+        {
+            let url = webview.url().unwrap_or_default();
+            if web_origin(&url).is_some() {
+                let title = native::document_title(webview);
+                tab.title = if title.is_empty() { url.clone() } else { title };
+                tab.url = url;
+            } else {
+                webview
+                    .load_html(&ui::newtab_html())
+                    .map_err(display_error)?;
+                tab.url.clear();
+                tab.title = "New tab".to_string();
+                tab.is_new_tab = true;
+                tab.favicon = ui::newtab_favicon().to_string();
+            }
+        }
+        self.present_prompt()?;
+        self.render()
+    }
+
+    fn download_ended(&mut self, id: u64, status: &str, received: u64) -> Result<(), String> {
+        self.transfers.finish(id);
+        let transfers = self.transfers.clone();
+        self.retired.retain(|(tab, _)| transfers.is_busy(*tab));
+        let Some(entry) = self
+            .downloads
+            .iter_mut()
+            .find(|entry| entry.id == id && entry.is_active())
+        else {
+            return Ok(());
+        };
+        entry.status = status.to_string();
+        entry.received = received;
+        self.save_downloads()?;
+        // A question about a transfer that is over has nothing left to decide.
+        if status != downloads::DONE {
+            let shown = self.prompts.front().map(|prompt| prompt.key);
+            self.prompts.retain(
+                |prompt| !matches!(prompt.question, Question::Download(other) if other == id),
+            );
+            if self.panel.name() == "prompt" && shown != self.prompts.front().map(|p| p.key) {
+                self.close_panel();
+                self.present_prompt()?;
+                self.apply_shell()?;
+            }
+        }
+        self.render()
+    }
+
+    fn check_download_later(&self, id: u64) {
+        let proxy = self.proxy.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(500));
+            let _ = proxy.send_event(AppEvent::CheckDownload(id));
+        });
+    }
+
+    fn permission_asked(
+        &mut self,
+        request: u64,
+        tab: u64,
+        url: &str,
+        name: &'static str,
+    ) -> Result<(), String> {
+        let Some(origin) = web_origin(url) else {
+            return self.permission_requests.answer(request, false);
+        };
+        if let Some(allow) = self.permissions.decision(name, &origin) {
+            return self.permission_requests.answer(request, allow);
+        }
+        self.ask(Question::Permission {
+            request,
+            tab,
+            origin,
+            name,
+        });
+        self.present_prompt()?;
+        self.render()
+    }
+
+    fn ask(&mut self, question: Question) {
+        self.last_prompt += 1;
+        self.prompts.push_back(Prompt {
+            key: self.last_prompt,
+            question,
+        });
+    }
+
+    /// Shows the oldest open question once no other panel is in the way.
+    fn present_prompt(&mut self) -> Result<(), String> {
+        if self.prompts.is_empty() || !self.panel.name().is_empty() {
+            return Ok(());
+        }
+        self.panel = PanelCommandState::open("prompt");
+        self.apply_shell()?;
+        self.shell.focus().map_err(display_error)
+    }
+
+    /// Answers the question on screen. `choice` is one of the card's buttons;
+    /// anything else is the safe answer.
+    fn answer_prompt(&mut self, choice: &str) -> Result<(), String> {
+        let Some(prompt) = self.prompts.pop_front() else {
+            return Ok(());
+        };
+        match prompt.question {
+            Question::Download(id) => {
+                let keep = choice == "keep";
+                if let Some(entry) = self.downloads.iter_mut().find(|entry| entry.id == id)
+                    && entry.status == downloads::PENDING
+                {
+                    entry.status = if keep {
+                        downloads::DOWNLOADING
+                    } else {
+                        downloads::DISCARDED
+                    }
+                    .to_string();
+                    if !keep {
+                        entry.path = None;
+                    }
+                }
+                self.transfers.answer(id, keep)?;
+                if keep {
+                    self.check_download_later(id);
+                }
+                self.save_downloads()?;
+            }
+            Question::Permission {
+                request,
+                origin,
+                name,
+                ..
+            } => {
+                let allow = matches!(choice, "once" | "site");
+                if matches!(choice, "site" | "block") {
+                    self.permissions.remember(name, &origin, allow);
+                    save_json_file(&self.permissions_file, &self.permissions.to_value())?;
+                }
+                self.permission_requests.answer(request, allow)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn prompt_value(&self) -> Value {
+        let Some(prompt) = self.prompts.front() else {
+            return Value::Null;
+        };
+        match &prompt.question {
+            Question::Download(id) => {
+                let download = self.downloads.iter().find(|entry| entry.id == *id);
+                json!({
+                    "key": prompt.key,
+                    "type": "download",
+                    "filename": download.map(|entry| entry.filename.as_str()),
+                    "url": download.map(|entry| entry.url.as_str()),
+                })
+            }
+            Question::Permission { origin, name, .. } => json!({
+                "key": prompt.key,
+                "type": "permission",
+                "origin": origin,
+                "name": name,
+            }),
+        }
+    }
+
+    /// Drops a tab's WebView, keeping it hidden while it is still downloading.
+    fn release_webview(&mut self, id: u64) -> Result<(), String> {
+        let denied: Vec<u64> = self
+            .prompts
+            .iter()
+            .filter_map(|prompt| match prompt.question {
+                Question::Permission { request, tab, .. } if tab == id => Some(request),
+                _ => None,
+            })
+            .collect();
+        self.prompts.retain(
+            |prompt| !matches!(prompt.question, Question::Permission { tab, .. } if tab == id),
+        );
+        for request in denied {
+            self.permission_requests.answer(request, false)?;
+        }
+        let webview = self
+            .tabs
+            .iter_mut()
+            .find(|tab| tab.id == id)
+            .and_then(|tab| tab.webview.take());
+        if let Some(webview) = webview
+            && self.transfers.is_busy(id)
+        {
+            webview.set_visible(false).map_err(display_error)?;
+            webview.load_url("about:blank").map_err(display_error)?;
+            self.retired.push((id, webview));
+        }
+        Ok(())
+    }
+
+    fn set_site_exception(&mut self, origin: &str, enabled: bool) -> Result<(), String> {
+        let origin = web_origin(origin)
+            .ok_or_else(|| "Only web sites can have a shield exception.".to_string())?;
+        let mut exceptions = self.exceptions.clone();
+        exceptions.set(&origin, enabled);
+        save_json_file(&self.exceptions_file, &exceptions.to_value())?;
+        self.exceptions = exceptions;
+
+        let script = format!(
+            "if(window.__franciumSetExceptions)window.__franciumSetExceptions({});",
+            json!(self.exceptions.origins())
+        );
+        for tab in &self.tabs {
+            if let Some(webview) = &tab.webview {
+                webview.evaluate_script(&script).map_err(display_error)?;
+                native::replace_document_script(webview, &script, &tab.exception_script)?;
+            }
+        }
+        Ok(())
     }
 
     fn close_panel(&mut self) {
@@ -990,7 +1253,21 @@ impl Browser {
     fn dispatch(&mut self, command: &str, message: &Value, window: &Window) -> Result<(), String> {
         let previous_id = self.active_id;
         let had_overlay = self.panel.is_overlay();
-        let result = self.execute(command, message, window);
+        let asked = (self.panel.name() == "prompt")
+            .then(|| self.prompts.front().map(|prompt| prompt.key))
+            .flatten();
+        let mut result = self.execute(command, message, window);
+        // Leaving the question unanswered in any way gives the safe answer.
+        if asked.is_some()
+            && self.panel.name() != "prompt"
+            && asked == self.prompts.front().map(|prompt| prompt.key)
+        {
+            result = result.and(self.answer_prompt("dismiss"));
+        }
+        if self.panel.name() == "prompt" && self.prompts.is_empty() {
+            self.close_panel();
+        }
+        self.present_prompt()?;
         // Always re-sync, so a failed command cannot leave the layout stale.
         self.sync_active(previous_id, window)?;
         if !had_overlay && self.panel.is_overlay() {
@@ -1158,6 +1435,7 @@ impl Browser {
             "find" | "find-open" if message["value"].is_null() => {
                 self.close_panel();
                 self.find_open = true;
+                append_ui_log(&self.ui_log_file, "find:open")?;
                 self.pending_scripts
                     .push("if(window.showFindBar)window.showFindBar();".to_string());
             }
@@ -1178,25 +1456,44 @@ impl Browser {
                 self.find_open = false;
                 self.focus_page = true;
             }
-            "find" => {
-                // Handle find in page - will be implemented with WebView2 window.find
-                // For now, just log the search term
-                let _ = self.active_webview()?.evaluate_script(&format!(
-                    "window.ipc?.postMessage(JSON.stringify({{\"cmd\":\"find-result\",\"value\":\"\",\"backward\":false}}))"
-                )).map_err(display_error)?;
-            }
             "zoom-in" => self.zoom_step(0.1)?,
             "zoom-out" => self.zoom_step(-0.1)?,
             "zoom-reset" => self.set_zoom(1.0)?,
             "set-setting" => self.update_setting(&message["key"], &message["value"])?,
             "downloads-clear" => {
-                self.downloads.clear();
+                self.downloads.retain(DownloadEntry::is_active);
                 self.save_downloads()?;
             }
             "download-remove" => {
-                let url = text("url");
-                self.downloads.retain(|download| download.url != url);
+                let id = message["id"].as_u64();
+                self.downloads
+                    .retain(|download| Some(download.id) != id || download.is_active());
                 self.save_downloads()?;
+            }
+            "download-cancel" => {
+                if let Some(id) = tab_id {
+                    self.transfers.cancel(id)?;
+                }
+            }
+            "prompt-answer" => {
+                // The key stops a late click from answering the next question.
+                if message["key"].as_u64() == self.prompts.front().map(|prompt| prompt.key) {
+                    self.answer_prompt(&text("choice"))?;
+                    self.close_panel();
+                }
+            }
+            "set-site-exception" => {
+                let enabled = message["enabled"]
+                    .as_bool()
+                    .ok_or_else(|| "enabled must be a boolean.".to_string())?;
+                self.set_site_exception(&text("origin"), enabled)?;
+            }
+            "remove-site-exception" => self.set_site_exception(&text("origin"), false)?,
+            "remove-permission" => {
+                let mut permissions = self.permissions.clone();
+                permissions.forget("notifications", &text("origin"));
+                save_json_file(&self.permissions_file, &permissions.to_value())?;
+                self.permissions = permissions;
             }
             "download-open-folder" => {
                 let requested = message["path"].as_str().map(PathBuf::from);
@@ -1252,6 +1549,7 @@ impl Browser {
             last_active: Instant::now(),
             privacy: PrivacyStats::default(),
             webview: None,
+            exception_script: ScriptId::default(),
         });
         self.ensure_tab_webview(window, id)?;
         Ok(id)
@@ -1273,9 +1571,6 @@ impl Browser {
         let title_proxy = self.proxy.clone();
         let url_proxy = self.proxy.clone();
         let navigation_proxy = self.proxy.clone();
-        let download_proxy = self.proxy.clone();
-        let download_complete_proxy = self.proxy.clone();
-        let download_block_proxy = download_complete_proxy.clone();
         let strict_https = self.strict_https.clone();
         let builder = webview_builder(&mut self.web_context)
             .with_bounds(target_bounds.rect())
@@ -1284,54 +1579,10 @@ impl Browser {
                 id,
                 &self.settings,
                 self.fingerprint_seed,
+                &self.exceptions,
             ))
             .with_initialization_script(ui::navigation_script())
             .with_initialization_script(ui::reader_script())
-            .with_initialization_script(CONTENT_SHORTCUTS_SCRIPT.to_string())
-            .with_download_started_handler(move |url, path| {
-                let downloads = std::env::var_os("USERPROFILE")
-                    .map(PathBuf::from)
-                    .unwrap_or_else(std::env::temp_dir)
-                    .join("Downloads");
-                let _ = fs::create_dir_all(&downloads);
-                let filename = path
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .unwrap_or("download");
-                let mut target = downloads.join(filename);
-                let stem = Path::new(filename)
-                    .file_stem()
-                    .and_then(|stem| stem.to_str())
-                    .unwrap_or("download");
-                let extension = Path::new(filename)
-                    .extension()
-                    .and_then(|ext| ext.to_str())
-                    .unwrap_or("");
-                let mut counter = 1;
-                while target.exists() {
-                    target = downloads.join(format!(
-                        "{stem} ({counter}){ext}",
-                        ext = if extension.is_empty() {
-                            String::new()
-                        } else {
-                            format!(".{extension}")
-                        }
-                    ));
-                    counter += 1;
-                }
-                if is_dangerous_download(filename) {
-                    let _ = download_block_proxy
-                        .send_event(AppEvent::DownloadCompleted(url, None, false));
-                    return false;
-                }
-                *path = target;
-                let _ = download_proxy.send_event(AppEvent::DownloadStarted(url, path.clone()));
-                true
-            })
-            .with_download_completed_handler(move |url, path, success| {
-                let _ = download_complete_proxy
-                    .send_event(AppEvent::DownloadCompleted(url, path, success));
-            })
             .with_ipc_handler({
                 let proxy = self.proxy.clone();
                 move |request| {
@@ -1371,12 +1622,17 @@ impl Browser {
         let webview = builder
             .build_as_child(window)
             .map_err(|error| format!("Cannot create tab: {error}"))?;
+        native::attach_downloads(&webview, id, self.proxy.clone(), self.transfers.clone())?;
+        native::attach_error_page(&webview, self.proxy.clone())?;
+        self.permission_requests
+            .attach(&webview, id, self.proxy.clone())?;
         let tab = self
             .tabs
             .iter_mut()
             .find(|tab| tab.id == id)
             .ok_or_else(|| "Cannot store the recreated tab.".to_string())?;
         tab.webview = Some(webview);
+        tab.exception_script = ScriptId::default();
         tab.applied_bounds = Some(target_bounds);
         tab.region = None;
         Ok(())
@@ -1443,7 +1699,8 @@ impl Browser {
             }
             self.active_id = next_id;
         }
-        self.tabs.remove(index);
+        self.release_webview(id)?;
+        self.tabs.retain(|tab| tab.id != id);
         self.save_groups()
     }
 
@@ -1594,7 +1851,7 @@ impl Browser {
                 )
                 .map_err(display_error)?;
             self.active_tab_mut()?.eruda_active = false;
-            return Ok(());
+            return append_ui_log(&self.ui_log_file, "eruda:off");
         }
         self.active_webview()?
             .evaluate_script(ERUDA_SCRIPT)
@@ -1605,7 +1862,7 @@ impl Browser {
             )
             .map_err(display_error)?;
         self.active_tab_mut()?.eruda_active = true;
-        Ok(())
+        append_ui_log(&self.ui_log_file, "eruda:on")
     }
 
     fn update_visibility(&mut self, window: &Window) -> Result<(), String> {
@@ -1681,8 +1938,8 @@ impl Browser {
         let mut script = format!("window.updateState({state});");
         match panel {
             "settings" => script.push_str(&format!(
-                "window.showFranciumSettings({});",
-                state["settings"]
+                "window.showFranciumSettings({},{},{});",
+                state["settings"], state["exceptions"], state["permissions"]
             )),
             "downloads" => script.push_str(&format!(
                 "window.showFranciumDownloads({});",
@@ -1771,6 +2028,17 @@ impl Browser {
             "settings": settings_ui_value(&self.settings),
             "privacy": self.session_privacy.value(),
             "shield_active": self.settings.block_ads_trackers,
+            "site_origin": web_origin(&active.url),
+            "site_paused": web_origin(&active.url)
+                .is_some_and(|origin| self.exceptions.contains(&origin)),
+            "exceptions": self.exceptions.origins(),
+            "permissions": self
+                .permissions
+                .saved("notifications")
+                .into_iter()
+                .map(|(origin, allow)| json!({"origin": origin, "allow": allow}))
+                .collect::<Vec<_>>(),
+            "prompt": self.prompt_value(),
             "compact_mode": self.compact_mode,
             "find_open": self.find_open,
             "active_workspace": self.groups.active_workspace,
@@ -1783,12 +2051,8 @@ impl Browser {
             "can_reopen": !self.closed_tabs.is_empty(),
             "bookmarks": bookmarks,
             "history": history,
-            "downloads": self.downloads.iter().rev().take(50).map(|download| json!({
-                "filename": download.filename,
-                "url": download.url,
-                "status": download.status,
-                "path": download.path.as_ref().map(|path| path.to_string_lossy()),
-            })).collect::<Vec<_>>(),
+            "downloads": self.downloads.iter().rev().map(DownloadEntry::to_value)
+                .collect::<Vec<_>>(),
             "tabs": self.tabs.iter().map(|tab| json!({
                 "id": tab.id,
                 "title": tab.title,
@@ -1929,7 +2193,7 @@ impl Browser {
         let Some(index) = self.tabs.iter().position(|tab| tab.id == id) else {
             return Ok(());
         };
-        if self.tabs[index].is_new_tab {
+        if self.tabs[index].is_new_tab || self.transfers.is_busy(id) {
             return Ok(());
         }
         if id == self.active_id {
@@ -1963,7 +2227,7 @@ impl Browser {
     fn sleep_other_tabs(&mut self) -> Result<(), String> {
         self.split_view = None;
         for tab in &mut self.tabs {
-            if tab.id != self.active_id && !tab.is_new_tab {
+            if tab.id != self.active_id && !tab.is_new_tab && !self.transfers.is_busy(tab.id) {
                 tab.webview = None;
                 tab.visible = false;
             }
@@ -1972,6 +2236,15 @@ impl Browser {
     }
 
     fn close_other_tabs(&mut self) -> Result<(), String> {
+        let others: Vec<u64> = self
+            .tabs
+            .iter()
+            .filter(|tab| tab.id != self.active_id)
+            .map(|tab| tab.id)
+            .collect();
+        for id in others {
+            self.release_webview(id)?;
+        }
         self.tabs.retain(|tab| tab.id == self.active_id);
         self.split_view = None;
         self.save_groups()
@@ -2262,53 +2535,6 @@ fn save_zoom(path: &Path, zooms: &BTreeMap<String, f64>) -> Result<(), String> {
     )
 }
 
-fn load_downloads(path: &Path) -> Result<Vec<DownloadEntry>, String> {
-    if !path.exists() {
-        return Ok(Vec::new());
-    }
-    let content = fs::read_to_string(path)
-        .map_err(|error| format!("Cannot read {}: {error}", path.display()))?;
-    let value = serde_json::from_str::<Value>(&content)
-        .map_err(|error| format!("Cannot parse {}: {error}", path.display()))?;
-    let entries = value
-        .get("downloads")
-        .and_then(Value::as_array)
-        .ok_or_else(|| format!("downloads in {} must be an array.", path.display()))?;
-    Ok(entries
-        .iter()
-        .filter_map(|entry| {
-            Some(DownloadEntry {
-                url: entry.get("url")?.as_str()?.to_string(),
-                filename: entry.get("filename")?.as_str()?.to_string(),
-                path: entry.get("path").and_then(Value::as_str).map(PathBuf::from),
-                status: entry
-                    .get("status")
-                    .and_then(Value::as_str)
-                    .unwrap_or("cancelled")
-                    .to_string(),
-            })
-        })
-        .take(50)
-        .collect())
-}
-
-fn save_downloads(path: &Path, downloads: &[DownloadEntry]) -> Result<(), String> {
-    let entries = downloads
-        .iter()
-        .rev()
-        .take(50)
-        .map(|entry| {
-            json!({
-                "url": entry.url,
-                "filename": entry.filename,
-                "path": entry.path.as_ref().map(|path| path.to_string_lossy()),
-                "status": entry.status,
-            })
-        })
-        .collect::<Vec<_>>();
-    save_json_file(path, &json!({"downloads": entries}))
-}
-
 fn open_download_folder(path: Option<&Path>) -> Result<(), String> {
     let mut explorer = std::process::Command::new("explorer.exe");
     match path {
@@ -2373,18 +2599,6 @@ fn sanitize_log_entry(entry: &str) -> String {
         .filter(|character| !character.is_control())
         .take(300)
         .collect()
-}
-
-fn is_dangerous_download(filename: &str) -> bool {
-    let extension = Path::new(filename)
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    matches!(
-        extension.as_str(),
-        "exe" | "msi" | "bat" | "cmd" | "com" | "scr" | "ps1" | "vbs" | "js" | "jar" | "reg"
-    )
 }
 
 fn parse_input(input: &str) -> String {
@@ -2579,7 +2793,12 @@ fn updated_settings(current: &Settings, key: &str, value: &Value) -> Result<Sett
     Ok(settings)
 }
 
-fn privacy_initialization_script(id: u64, settings: &Settings, fingerprint_seed: u32) -> String {
+fn privacy_initialization_script(
+    id: u64,
+    settings: &Settings,
+    fingerprint_seed: u32,
+    exceptions: &ShieldExceptions,
+) -> String {
     let ad_hosts = json!(AD_HOSTS).to_string();
     let tracker_hosts = json!(TRACKER_HOSTS).to_string();
     let config = privacy_settings_value(settings).to_string();
@@ -2588,6 +2807,7 @@ fn privacy_initialization_script(id: u64, settings: &Settings, fingerprint_seed:
         .replace("__AD_HOSTS__", &ad_hosts)
         .replace("__TRACKER_HOSTS__", &tracker_hosts)
         .replace("__SETTINGS__", &config)
+        .replace("__EXCEPTIONS__", &json!(exceptions.origins()).to_string())
         .replace("__FINGERPRINT_SEED__", &fingerprint_seed.to_string())
 }
 
@@ -2788,6 +3008,14 @@ fn load_history(path: &Path) -> Result<Vec<HistoryEntry>, String> {
         })
         .skip(entries.len().saturating_sub(2000))
         .collect())
+}
+
+/// `null` when the file is absent or unreadable.
+fn load_optional_json(path: &Path) -> Value {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|content| serde_json::from_str(&content).ok())
+        .unwrap_or_default()
 }
 
 fn save_json_file(path: &Path, value: &Value) -> Result<(), String> {
@@ -3004,7 +3232,12 @@ mod tests {
 
     #[test]
     fn privacy_script_uses_local_rules_and_default_enabled_toggles() {
-        let script = privacy_initialization_script(17, &Settings::default(), 123456);
+        let script = privacy_initialization_script(
+            17,
+            &Settings::default(),
+            123456,
+            &ShieldExceptions::default(),
+        );
         assert!(script.contains("\"block_ads_trackers\":true"));
         assert!(script.contains("\"hide_cookie_banners\":true"));
         assert!(script.contains("\"fingerprint_noise\":true"));
@@ -3112,20 +3345,11 @@ mod tests {
     }
 
     #[test]
-    fn download_extension_check_is_case_insensitive_and_conservative() {
-        assert!(is_dangerous_download("setup.EXE"));
-        assert!(is_dangerous_download("script.ps1"));
-        assert!(!is_dangerous_download("document.pdf"));
-        assert!(!is_dangerous_download("archive.exe.zip"));
-    }
-
-    #[test]
     fn eruda_vendor_is_local_and_has_a_toggleable_init() {
         assert!(ERUDA_SCRIPT.contains("eruda"));
         assert!(!ERUDA_SCRIPT.contains("https://cdn"));
         assert!(ERUDA_SCRIPT.len() > 100_000);
     }
-    // Content WebViews get the shortcuts forwarder injected on initialization
 
     #[test]
     fn groups_restore_workspace_and_split_metadata() {

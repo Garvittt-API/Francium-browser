@@ -7,6 +7,14 @@
   const trackerHosts = __TRACKER_HOSTS__;
   let settings = __SETTINGS__;
   const fingerprintSeed = __FINGERPRINT_SEED__ >>> 0;
+  // Origins where the user switched blocking off.
+  let exceptions = __EXCEPTIONS__;
+  // Frames follow the site in the address bar, not their own origin.
+  const siteOrigin = () => {
+    const ancestors = location.ancestorOrigins;
+    return ancestors && ancestors.length ? ancestors[ancestors.length - 1] : location.origin;
+  };
+  const paused = () => exceptions.includes(siteOrigin());
   const hidden = new Map();
   const adSelector = ".ad,.ads,.advert,.advertisement,.sponsored,[id*='google_ads'],[data-ad-slot]";
   const bannerSelector = "#onetrust-banner-sdk,#onetrust-consent-sdk,#CybotCookiebotDialog,#qc-cmp2-container,#didomi-host,.osano-cm-window,[id*='cookie-banner' i],[class*='cookie-banner' i],[id*='consent-banner' i],[class*='consent-banner' i]";
@@ -129,7 +137,7 @@
   const matchesDomain = (host, domains) =>
     domains.some(domain => host === domain || host.endsWith("." + domain));
   const requestKind = value => {
-    if (!settings.block_ads_trackers) return "";
+    if (!settings.block_ads_trackers || paused()) return "";
     const host = hostname(value);
     if (matchesDomain(host, adHosts)) return "ad";
     if (matchesDomain(host, trackerHosts)) return "tracker";
@@ -263,9 +271,10 @@
     }
   };
   const scanElements = () => {
-    if (settings.block_ads_trackers) hideMatching(adSelector, "ad", true);
+    const off = paused();
+    if (settings.block_ads_trackers && !off) hideMatching(adSelector, "ad", true);
     else restoreHidden("ad");
-    if (settings.hide_cookie_banners) hideMatching(bannerSelector, "banner", true);
+    if (settings.hide_cookie_banners && !off) hideMatching(bannerSelector, "banner", true);
     else restoreHidden("banner");
   };
   let scanPending = false;
@@ -281,6 +290,10 @@
   observer.observe(document, { childList: true, subtree: true });
   scanElements();
 
+  window.__franciumSetExceptions = next => {
+    exceptions = next;
+    scanElements();
+  };
   window.__franciumSetPrivacySettings = next => {
     settings = Object.assign({}, settings, next);
     scanElements();

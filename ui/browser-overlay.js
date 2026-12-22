@@ -32,8 +32,9 @@
     return node;
   };
   const host = url => {
+    if (url.startsWith("data:")) return "this page";
     try {
-      return new URL(url).host || url;
+      return new URL(url.replace(/^blob:/, "")).host || url;
     } catch {
       return url;
     }
@@ -101,6 +102,33 @@
     const body = el("div", "card-body");
     const controls = {};
     let rows = null;
+    let sites = null;
+    let grants = null;
+    const renderPermissions = saved => {
+      if (!changed(grants, saved)) return;
+      grants.replaceChildren();
+      if (!saved.length) grants.append(el("p", "setting-help", "No saved site permissions."));
+      for (const { origin, allow } of saved) {
+        const row = el("div", "exception permission");
+        const copy = el("div", "setting-copy");
+        copy.append(el("span", "row-title", origin),
+          el("span", "row-sub", `Notifications · ${allow ? "Allowed" : "Blocked"}`));
+        row.append(copy,
+          button("pill", "", "Remove", () => send("remove-permission", { origin })));
+        grants.append(row);
+      }
+    };
+    const renderSites = origins => {
+      if (!changed(sites, origins)) return;
+      sites.replaceChildren();
+      if (!origins.length) sites.append(el("p", "setting-help", "None"));
+      for (const origin of origins) {
+        const row = el("div", "exception");
+        row.append(el("span", "row-title", origin),
+          button("pill", "", "Remove", () => send("remove-site-exception", { origin })));
+        sites.append(row);
+      }
+    };
     const settingRow = key => {
       const [label, help] = HELP[key];
       const options = OPTIONS[key];
@@ -145,6 +173,12 @@
       group.append(el("h3", "", title), rows);
       body.append(group);
       keys.forEach(settingRow);
+      if (title.startsWith("Privacy")) {
+        sites = el("div", "exception-list");
+        group.append(el("h4", "", "Sites with blocking turned off"), sites);
+        grants = el("div", "exception-list");
+        group.append(el("h4", "", "Saved site permissions"), grants);
+      }
     }
     const foot = el("footer", "card-foot");
     foot.append(el("span", "", "Saved automatically · Rules run locally"),
@@ -154,19 +188,48 @@
     node.append(body, foot);
     return {
       node,
-      update: settings => {
+      update: (settings, exceptions, permissions) => {
         for (const [key, apply] of Object.entries(controls)) apply(settings[key]);
+        renderSites(exceptions);
+        renderPermissions(permissions);
       }
     };
   };
 
-  window.showFranciumSettings = settings => {
+  window.showFranciumSettings = (settings, exceptions, permissions) => {
     views.settings ||= buildSettings();
-    views.settings.update(settings);
+    views.settings.update(settings, exceptions || [], permissions || []);
     showCard("settings");
   };
 
   // ---- Downloads ----------------------------------------------------------
+  const size = bytes => bytes < 1024 ? `${bytes} B`
+    : bytes < 1048576 ? `${(bytes / 1024).toFixed(0)} KB`
+      : `${(bytes / 1048576).toFixed(1)} MB`;
+  const STATUS = {
+    downloading: "Downloading",
+    pending: "Waiting for your answer",
+    done: "Done",
+    cancelled: "Cancelled",
+    failed: "Failed",
+    discarded: "Discarded",
+    interrupted: "Interrupted"
+  };
+  const describe = download => {
+    const parts = [STATUS[download.status] || download.status];
+    if (download.status === "downloading") {
+      if (download.total) {
+        parts.push(`${Math.min(100, Math.floor(download.received * 100 / download.total))}%`,
+          `${size(download.received)} of ${size(download.total)}`);
+      } else {
+        parts.push(size(download.received));
+      }
+    } else if (download.status === "done" && download.received) {
+      parts.push(size(download.received));
+    }
+    parts.push(host(download.url));
+    return parts.join(" · ");
+  };
   const buildDownloads = () => {
     const node = card("downloads", "Downloads");
     const list = el("div", "card-body list");
@@ -175,30 +238,97 @@
     foot.append(button("button", "folder", "Open Downloads folder",
       () => send("download-open-folder", { path: null })), clear);
     node.append(list, foot);
+    const progress = new Map();
     return {
       node,
       update: items => {
-        clear.disabled = !items.length;
-        if (!changed(list, items)) return;
-        list.replaceChildren();
-        if (!items.length) {
-          list.append(el("p", "empty", "No downloads yet"));
-          return;
+        clear.disabled = !items.some(item => !["downloading", "pending"].includes(item.status));
+        // Rows are rebuilt only when their buttons change; progress is patched
+        // in place so that a click on Cancel is never lost to a re-render.
+        if (changed(list, items.map(item => [item.id, item.status, item.filename]))) {
+          list.replaceChildren();
+          progress.clear();
+          if (!items.length) list.append(el("p", "empty", "No downloads yet"));
+          for (const download of items) {
+            const active = download.status === "downloading" || download.status === "pending";
+            const row = el("div", "row download");
+            row.dataset.status = download.status;
+            const copy = el("div", "row-copy");
+            const detail = el("span", "row-sub");
+            copy.append(el("span", "row-title", download.filename), detail);
+            const bar = el("progress");
+            bar.max = 100;
+            if (download.status === "downloading") copy.append(bar);
+            row.append(icon("file"), copy);
+            if (download.status === "done" && download.path) {
+              row.append(button("tool small", "folder", "",
+                () => send("download-open-folder", { path: download.path }), "Show in folder"));
+            }
+            if (download.status === "downloading") {
+              const cancel = button("pill", "", "Cancel",
+                () => send("download-cancel", { id: download.id }));
+              cancel.dataset.action = "cancel";
+              row.append(cancel);
+            }
+            if (!active) {
+              const remove = button("tool small", "close", "",
+                () => send("download-remove", { id: download.id }), "Remove from list");
+              remove.dataset.action = "remove";
+              row.append(remove);
+            }
+            list.append(row);
+            progress.set(download.id, { detail, bar });
+          }
         }
         for (const download of items) {
-          const row = el("div", "row");
-          const copy = el("div", "row-copy");
-          copy.append(el("span", "row-title", download.filename),
-            el("span", "row-sub", `${download.status} · ${host(download.url)}`));
-          row.append(icon("file"), copy);
-          if (download.path) {
-            row.append(button("tool small", "folder", "",
-              () => send("download-open-folder", { path: download.path }), "Show in folder"));
+          const row = progress.get(download.id);
+          if (!row) continue;
+          row.detail.textContent = describe(download);
+          if (download.total) {
+            row.bar.value = download.received * 100 / download.total;
+          } else {
+            row.bar.removeAttribute("value");
           }
-          row.append(button("tool small", "close", "",
-            () => send("download-remove", { url: download.url }), "Remove from list"));
-          list.append(row);
         }
+      }
+    };
+  };
+
+  // ---- Questions: risky downloads and notification permission ------------
+  const buildPrompt = () => {
+    const node = card("prompt", "Francium needs an answer");
+    node.setAttribute("role", "alertdialog");
+    const body = el("div", "card-body");
+    const foot = el("footer", "card-foot prompt-actions");
+    node.append(body, foot);
+    let shown = null;
+    return {
+      node,
+      update: prompt => {
+        if (!prompt || prompt.key === shown) return;
+        shown = prompt.key;
+        const answer = (choice, label, primary) => {
+          const item = button(primary ? "button primary" : "button", "", label,
+            () => send("prompt-answer", { key: prompt.key, choice }));
+          item.dataset.choice = choice;
+          return item;
+        };
+        const title = node.querySelector(".card-head strong");
+        if (prompt.type === "download") {
+          title.textContent = "Keep this file?";
+          body.replaceChildren(el("p", "prompt-subject", prompt.filename),
+            el("p", "setting-help", `From ${host(prompt.url)}. This type of file can run programs `
+              + "on your PC. Keep it only if you trust the site."));
+          foot.replaceChildren(answer("keep", "Keep"), answer("discard", "Discard", true));
+        } else {
+          title.textContent = "Permission request";
+          body.replaceChildren(el("p", "prompt-subject", host(prompt.origin)),
+            el("p", "setting-help", `Wants to show ${prompt.name}.`));
+          foot.replaceChildren(answer("block", "Block", true), answer("once", "Allow once"),
+            answer("site", "Allow on this site"));
+        }
+        // Enter must give the safe answer.
+        requestAnimationFrame(() => foot.querySelector(".primary")?.focus());
       }
     };
   };
@@ -559,6 +689,9 @@
     if (panel === "bookmarks") {
       views.bookmarks ||= buildLibrary();
       views.bookmarks.update(state);
+    } else if (panel === "prompt") {
+      views.prompt ||= buildPrompt();
+      views.prompt.update(state.prompt);
     } else if (panel === "context") {
       views.context ||= buildContext();
       views.context.update(state);

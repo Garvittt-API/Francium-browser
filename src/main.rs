@@ -1,7 +1,11 @@
 #![windows_subsystem = "windows"]
 
 mod browser;
+mod downloads;
 mod icon;
+mod native;
+mod permissions;
+mod shields;
 mod ui;
 
 use std::env;
