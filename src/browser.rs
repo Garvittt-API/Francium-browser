@@ -1456,13 +1456,6 @@ impl Browser {
                 self.find_open = false;
                 self.focus_page = true;
             }
-            "find" => {
-                // Handle find in page - will be implemented with WebView2 window.find
-                // For now, just log the search term
-                let _ = self.active_webview()?.evaluate_script(&format!(
-                    "window.ipc?.postMessage(JSON.stringify({{\"cmd\":\"find-result\",\"value\":\"\",\"backward\":false}}))"
-                )).map_err(display_error)?;
-            }
             "zoom-in" => self.zoom_step(0.1)?,
             "zoom-out" => self.zoom_step(-0.1)?,
             "zoom-reset" => self.set_zoom(1.0)?,

@@ -30,7 +30,7 @@ jobs:
       - name: build.ps1 and node
         shell: powershell
         run: |
-          .\build.ps1 *>&1 | Out-File out\buildps1.log
+          cmd /c "powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1 > out\buildps1.log 2>&1"
           "buildps1=$LASTEXITCODE exe=$(Test-Path .\Francium.exe)" | Out-File out\status.txt -Append -Encoding unicode
           $bad = 0; Get-ChildItem ui\*.js | ForEach-Object { node --check $_.FullName; if ($LASTEXITCODE) { $bad++ } }
           "nodecheck_failures=$bad" | Out-File out\status.txt -Append -Encoding unicode
