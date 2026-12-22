@@ -58,7 +58,9 @@ Most modern browsers are powerful, massive, and full of background services. Fra
 - **Rust-powered shell, minimal overhead** — Native Windows windowing with `tao` + `wry`; no Electron, no embedded browser runtime bundled into the exe.
 - **Low-RAM design** — One WebView2 per tab, idle tab hibernation, toolbar-hosted overlays (no extra UI renderer processes), and zero background services.
 - **Privacy by default — and local-only** — Built-in `!bangs`, DuckDuckGo fallback, HTTPS upgrades, tracker/ad filtering, cookie-banner hiding, and fingerprint noise. No telemetry, no remote rule downloads, no accounts.
-- **Useful without clutter** — Vertical sidebar, workspaces, tab groups, split view, reader mode, focus mode, bookmarks, and local history search — all rendered lightweight inside the existing toolbar WebView.
+- **Useful without clutter** — Vertical sidebar, workspaces, tab groups, split view,
+  reader mode, focus mode, bookmarks, local history search, and downloads —
+  all rendered lightweight inside the existing toolbar WebView.
 - **Honest and open** — MIT licensed, source available, limitations documented clearly.
 
 ---
@@ -98,12 +100,16 @@ Most modern browsers are powerful, massive, and full of background services. Fra
 - **Bookmarks** — Save current page locally with tags; searchable panel
 - **Local history** — Capped local history with instant client-side search (never uploaded)
 - **Settings gear** — Toggle all privacy and performance options directly from the toolbar
+- **Downloads panel** — Local metadata for recent downloads with empty-state,
+  clear, remove, and open-folder actions.
 
 ### UI & Theme
 - Minimal compact toolbar (`72px` fixed height)
 - Automatic Windows light/dark theme support
 - Flicker-free tab switching and toolbar-hosted overlays
 - Custom Francium orange/navy folded-F logo and Windows executable icon
+- Compact rounded-square toolbar controls, custom CSS tooltips, and a
+  labeled More menu.
 
 ---
 
@@ -128,7 +134,7 @@ All privacy features are **local**. There is no telemetry, no background network
 
 ### Option 1 — Windows Installer (Recommended)
 
-1. Download `Francium-Setup-v0.1.0-win-x64.exe` from [GitHub Releases](https://github.com/Garvittt-API/Francium-browser/releases/latest).
+1. Download `Francium-Setup-v0.1.1-win-x64.exe` from [GitHub Releases](https://github.com/Garvittt-API/Francium-browser/releases/latest).
 2. Run the installer. It installs per-user to `%LOCALAPPDATA%\Programs\Francium` and creates a Start Menu shortcut.
 3. Optional: choose desktop shortcut and launch-after-install in the installer.
 4. Uninstall via Windows Settings → Apps. User data in `%LOCALAPPDATA%\Francium` is preserved unless you explicitly remove it.
@@ -137,7 +143,7 @@ All privacy features are **local**. There is no telemetry, no background network
 
 ### Option 2 — Portable Zip
 
-1. Download `Francium-v0.1.0-win-x64.zip` from [GitHub Releases](https://github.com/Garvittt-API/Francium-browser/releases/latest).
+1. Download `Francium-v0.1.1-win-x64.zip` from [GitHub Releases](https://github.com/Garvittt-API/Francium-browser/releases/latest).
 2. Extract anywhere.
 3. Run `Francium.exe`.
 
@@ -147,15 +153,7 @@ All privacy features are **local**. There is no telemetry, no background network
 - **Runtime:** Microsoft Edge WebView2 Runtime (pre-installed on Windows 11)
 - **No .NET SDK, no Node.js, no Chromium build needed**
 
-### Checksums (v0.1.0)
-
-```text
-Francium-Setup-v0.1.0-win-x64.exe
-SHA-256: EB659A12B1BEB46B84BAC2C6CA7FFCDA61308EB4A494051A13A0189351A96869
-
-Francium-v0.1.0-win-x64.zip
-SHA-256: D8E234F4D8F3B1D0FBF6D7DA9BD0D012AE620BB4A715258048104F7E19EE6033
-```
+Exact SHA-256 checksums are published with the v0.1.1 GitHub Release.
 
 ---
 
@@ -211,6 +209,7 @@ Francium uses a small, transparent architecture designed for low overhead:
   - `%LOCALAPPDATA%\Francium\bookmarks.json`
   - `%LOCALAPPDATA%\Francium\history.json`
   - `%LOCALAPPDATA%\Francium\groups.json`
+  - `%LOCALAPPDATA%\Francium\ui.log` — local UI/IPC diagnostics
 - **Content injection:** Reader mode extraction and privacy/fingerprint initialisation scripts only; browser chrome is never injected into untrusted pages.
 
 ---
