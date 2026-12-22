@@ -7,7 +7,7 @@
     if (!document.body || document.getElementById("__francium-browser-ui")) return;
     const host = document.createElement("div");
     host.id = "__francium-browser-ui";
-    host.style.cssText = "position:fixed;inset:0;z-index:2147483647;pointer-events:none";
+    host.style.cssText = "position:fixed;inset:0;z-index:1;pointer-events:none";
     const root = host.attachShadow({ mode: "closed" });
     root.innerHTML = `
       <style>
@@ -105,6 +105,7 @@
           z-index:4;pointer-events:auto;background:rgba(8,9,12,.55);backdrop-filter:blur(6px)}
         :host([data-mode="settings"]) #settings-layer{display:grid}
         :host([data-mode="settings"]) #drawer,:host([data-mode="settings"]) #edge{visibility:hidden}
+        :host([data-mode="more"]) #drawer,:host([data-mode="more"]) #edge{visibility:hidden}
         #downloads-layer{position:fixed;inset:72px 0 0;display:none;place-items:center;padding:16px;
           z-index:4;pointer-events:auto;background:rgba(8,9,12,.55);backdrop-filter:blur(6px)}
         :host([data-mode="downloads"]) #downloads-layer{display:grid}

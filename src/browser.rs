@@ -10,13 +10,14 @@ use serde_json::{Value, json};
 use tao::event_loop::EventLoopProxy;
 use tao::window::Window;
 use url::Url;
-use wry::{PageLoadEvent, WebContext, WebView, WebViewBuilder};
+use wry::{PageLoadEvent, WebContext, WebView, WebViewBuilder, WebViewExtWindows};
 
 use crate::ui;
 
 const NEW_TAB_SESSION_URL: &str = "francium://newtab";
 const NEW_TAB_PAGE_TITLE: &str = "New tab - Francium";
 const PRIVACY_SCRIPT: &str = include_str!("../ui/privacy.js");
+const ERUDA_SCRIPT: &str = include_str!("../ui/vendor/eruda.min.js");
 const AD_HOSTS: &[&str] = &[
     "doubleclick.net",
     "googlesyndication.com",
@@ -33,6 +34,26 @@ const TRACKER_HOSTS: &[&str] = &[
     "segment.io",
     "hotjar.com",
 ];
+
+const SWP_NOMOVE: u32 = 0x0002;
+const SWP_NOSIZE: u32 = 0x0001;
+const SWP_NOACTIVATE: u32 = 0x0010;
+const SWP_SHOWWINDOW: u32 = 0x0040;
+const HWND_TOP: isize = 0;
+const HWND_BOTTOM: isize = 1;
+
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn SetWindowPos(
+        hwnd: isize,
+        insert_after: isize,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        flags: u32,
+    ) -> i32;
+}
 
 #[derive(Debug)]
 pub enum AppEvent {
@@ -63,6 +84,7 @@ struct Tab {
     workspace: String,
     group: Option<String>,
     reader_mode: bool,
+    eruda_active: bool,
     zoom: f64,
     bounds: ui::ContentBounds,
     applied_bounds: Option<ui::ViewBounds>,
@@ -320,7 +342,7 @@ impl Browser {
         let shell = WebViewBuilder::new_with_web_context(&mut web_context)
             .with_html(&ui::toolbar_html())
             .with_bounds(ui::shell_bounds(window, false))
-            .with_devtools(true)
+            .with_transparent(true)
             .with_ipc_handler(move |request| {
                 let _ = ui_proxy.send_event(AppEvent::Ui(request.body().clone()));
             })
@@ -334,6 +356,9 @@ impl Browser {
             })
             .build_as_child(window)
             .map_err(|error| format!("Cannot create Francium toolbar: {error}"))?;
+        shell
+            .set_background_color((0, 0, 0, 0))
+            .map_err(|error| format!("Cannot make Francium toolbar transparent: {error}"))?;
 
         let mut browser = Self {
             proxy,
@@ -457,6 +482,7 @@ impl Browser {
                         tab.url = url;
                         tab.is_new_tab = false;
                         tab.reader_mode = false;
+                        tab.eruda_active = false;
                         tab.blocked_http = None;
                         if let Some(zoom) = tab
                             .url_origin()
@@ -580,6 +606,9 @@ impl Browser {
                 ui::shell_bounds(window, self.overlay_open)
             };
             self.shell.set_bounds(bounds).map_err(display_error)?;
+            if self.overlay_open {
+                set_shell_z_order(&self.shell, true)?;
+            }
             self.shell_width = shell_width;
             self.shell_height = target_shell_height;
         }
@@ -650,8 +679,10 @@ impl Browser {
         self.shell
             .set_bounds(ui::shell_bounds(window, true))
             .map_err(display_error)?;
+        set_shell_z_order(&self.shell, true)?;
         self.shell_width = ui::logical_width(window);
         self.shell_height = ui::logical_height(window);
+        self.render()?;
         Ok(())
     }
 
@@ -663,8 +694,13 @@ impl Browser {
         self.shell
             .set_bounds(ui::shell_bounds(window, false))
             .map_err(display_error)?;
+        set_shell_z_order(&self.shell, false)?;
         self.shell_width = ui::logical_width(window);
         self.shell_height = ui::TOOLBAR_HEIGHT;
+        self.more_open = false;
+        self.panel_mode.clear();
+        self.sidebar_pinned = false;
+        self.render()?;
         Ok(())
     }
 
@@ -683,6 +719,9 @@ impl Browser {
         self.shell
             .set_bounds(ui::shell_bounds(window, self.overlay_open))
             .map_err(display_error)?;
+        if self.overlay_open {
+            set_shell_z_order(&self.shell, true)?;
+        }
         self.shell_width = ui::logical_width(window);
         self.shell_height = if self.overlay_open {
             ui::logical_height(window)
@@ -764,7 +803,7 @@ impl Browser {
             "forward" => self.forward()?,
             "reload" => self.reload()?,
             "next" => self.next_tab()?,
-            "devtools" => self.devtools(),
+            "devtools" => self.toggle_eruda()?,
             "reader-toggle" => self.toggle_reader()?,
             "undo-close" => self.undo_close(window)?,
             "print" => self
@@ -860,8 +899,13 @@ impl Browser {
             "reload" => self.reload()?,
             "home" => self.home()?,
             "next" => self.next_tab()?,
-            "devtools" => self.devtools(),
+            "devtools" => self.toggle_eruda()?,
             "settings" => self.open_settings(window)?,
+            "shield-open" => {
+                self.open_overlay(window)?;
+                self.panel_mode = "shield".to_string();
+                self.sidebar_pinned = true;
+            }
             "settings-close" => self.close_settings(window)?,
             "settings-ready" | "browser-overlay-ready" => {}
             "overlay-open" => self.open_overlay(window)?,
@@ -870,6 +914,15 @@ impl Browser {
                 let state = panel_command_state("more", self.current_panel_state())
                     .ok_or_else(|| "Cannot toggle More menu.".to_string())?;
                 self.more_open = state.more_open;
+                if self.more_open {
+                    self.open_overlay(window)?;
+                    self.panel_mode = "more".to_string();
+                    self.sidebar_pinned = true;
+                } else {
+                    self.close_overlay(window)?;
+                    self.panel_mode.clear();
+                    self.sidebar_pinned = false;
+                }
             }
             "find-open" => self.open_find(window)?,
             "find-close" => self.close_find(window)?,
@@ -1066,6 +1119,7 @@ impl Browser {
             workspace: self.groups.active_workspace.clone(),
             group: None,
             reader_mode: false,
+            eruda_active: false,
             zoom: 1.0,
             bounds,
             applied_bounds: None,
@@ -1102,7 +1156,6 @@ impl Browser {
         let builder = WebViewBuilder::new_with_web_context(&mut self.web_context)
             .with_bounds(target_bounds.rect())
             .with_visible(false)
-            .with_devtools(true)
             .with_initialization_script(privacy_initialization_script(
                 id,
                 &self.settings,
@@ -1355,7 +1408,7 @@ impl Browser {
             "zoom-in" => self.zoom_step(0.1)?,
             "zoom-out" => self.zoom_step(-0.1)?,
             "zoom-reset" => self.set_zoom(1.0)?,
-            "devtools" => self.devtools(),
+            "devtools" => self.toggle_eruda()?,
             _ => {}
         }
         Ok(())
@@ -1434,10 +1487,27 @@ impl Browser {
         Ok(())
     }
 
-    fn devtools(&self) {
-        if let Ok(webview) = self.active_webview() {
-            webview.open_devtools();
+    fn toggle_eruda(&mut self) -> Result<(), String> {
+        let active = self.active_tab()?.eruda_active;
+        if active {
+            self.active_webview()?
+                .evaluate_script(
+                    "if(window.eruda){if(typeof window.eruda.destroy==='function'){window.eruda.destroy();}else{window.eruda.hide();}}",
+                )
+                .map_err(display_error)?;
+            self.active_tab_mut()?.eruda_active = false;
+            return Ok(());
         }
+        self.active_webview()?
+            .evaluate_script(ERUDA_SCRIPT)
+            .map_err(display_error)?;
+        self.active_webview()?
+            .evaluate_script(
+                "if(window.eruda){window.eruda.init({useShadowDom:true});window.eruda.show();}",
+            )
+            .map_err(display_error)?;
+        self.active_tab_mut()?.eruda_active = true;
+        Ok(())
     }
 
     fn update_visibility(&mut self, window: &Window) -> Result<(), String> {
@@ -1524,6 +1594,7 @@ impl Browser {
             "compact_mode": self.compact_mode,
             "focus_mode": self.focus_mode,
             "vertical_tabs": self.settings.vertical_tabs,
+            "overlay_open": self.overlay_open,
             "sidebar_pinned": self.sidebar_pinned,
             "active_workspace": self.groups.active_workspace,
             "workspaces": self.groups.workspaces,
@@ -2678,6 +2749,22 @@ fn display_error(error: impl std::fmt::Display) -> String {
     error.to_string()
 }
 
+fn set_shell_z_order(shell: &WebView, top: bool) -> Result<(), String> {
+    let hwnd = shell.hwnd().0 as isize;
+    let insert_after = shell_z_order_insert_after(top);
+    let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
+    let result = unsafe { SetWindowPos(hwnd, insert_after, 0, 0, 0, 0, flags) };
+    if result == 0 {
+        return Err("Cannot change the toolbar WebView Z-order.".to_string());
+    }
+
+    Ok(())
+}
+
+fn shell_z_order_insert_after(top: bool) -> isize {
+    if top { HWND_TOP } else { HWND_BOTTOM }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2852,6 +2939,13 @@ mod tests {
     }
 
     #[test]
+    fn eruda_vendor_is_local_and_has_a_toggleable_init() {
+        assert!(ERUDA_SCRIPT.contains("eruda"));
+        assert!(!ERUDA_SCRIPT.contains("https://cdn"));
+        assert!(ERUDA_SCRIPT.len() > 100_000);
+    }
+
+    #[test]
     fn groups_restore_workspace_and_split_metadata() {
         let path =
             std::env::temp_dir().join(format!("francium-groups-{}.json", std::process::id()));
@@ -2931,6 +3025,12 @@ mod tests {
         let more = panel_command_state("more", initial).unwrap();
         assert!(more.more_open);
         assert!(!more.overlay_open);
+    }
+
+    #[test]
+    fn shell_z_order_uses_top_for_overlay_and_bottom_for_normal_state() {
+        assert_eq!(shell_z_order_insert_after(true), HWND_TOP);
+        assert_eq!(shell_z_order_insert_after(false), HWND_BOTTOM);
     }
 
     #[test]

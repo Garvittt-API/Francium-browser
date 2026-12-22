@@ -54,6 +54,12 @@
     const open = shieldPopover.hidden;
     shieldPopover.hidden = !open;
     shield.setAttribute("aria-expanded", String(open));
+    if (open) {
+      post({ cmd:"overlay-open" });
+      post({ cmd:"shield-open" });
+    } else {
+      post({ cmd:"panel-close" });
+    }
   };
   shieldSettings.onclick = () => {
     closeShield();
@@ -62,7 +68,9 @@
   };
   document.addEventListener("pointerdown", event => {
     if (!shield.contains(event.target) && !shieldPopover.contains(event.target)) {
+      const wasOpen = !shieldPopover.hidden;
       closeShield();
+      if (wasOpen) post({ cmd:"panel-close" });
     }
   });
 
@@ -72,6 +80,7 @@
     document.body.classList.toggle("compact-mode", compactMode);
     document.body.classList.toggle("focus-mode", Boolean(state.focus_mode));
     document.body.classList.toggle("vertical-tabs", Boolean(state.vertical_tabs));
+    document.body.classList.toggle("overlay-open", Boolean(state.overlay_open));
     if (compactMode) {
       closeShield();
     }
@@ -173,8 +182,10 @@
   });
   document.addEventListener("pointerdown", event => {
     if (!moreButton.contains(event.target) && !moreMenu.contains(event.target)) {
+      const wasOpen = !moreMenu.hidden;
       moreMenu.hidden = true;
       moreButton.setAttribute("aria-expanded", "false");
+      if (wasOpen) post({ cmd:"panel-close" });
     }
   });
   window.updateMore = open => {
@@ -235,7 +246,16 @@
 
   window.addEventListener("keydown", event => {
     const key = event.key.toLowerCase();
-    if (event.ctrlKey && key === "t") { event.preventDefault(); post({ cmd: "new" }); }
+    if (event.key === "Escape") {
+      if (!shieldPopover.hidden) {
+        closeShield();
+        post({ cmd:"panel-close" });
+      } else if (!moreMenu.hidden) {
+        moreMenu.hidden = true;
+        moreButton.setAttribute("aria-expanded", "false");
+        post({ cmd:"panel-close" });
+      }
+    } else if (event.ctrlKey && key === "t") { event.preventDefault(); post({ cmd: "new" }); }
     else if (event.ctrlKey && key === "w") { event.preventDefault(); post({ cmd: "close-active" }); }
     else if (event.ctrlKey && event.shiftKey && key === "t") { event.preventDefault(); post({ cmd: "undo-close" }); }
     else if (event.ctrlKey && key === "l") { event.preventDefault(); address.focus(); address.select(); }

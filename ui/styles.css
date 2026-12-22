@@ -40,6 +40,7 @@
 * { box-sizing: border-box; }
 html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 body { background: var(--toolbar); color: var(--text); font-size: 13px; }
+:root.overlay-open, :root.overlay-open body { background: transparent; }
 button, input { font: inherit; }
 button { cursor: pointer; color: inherit; }
 button[data-tooltip] { position:relative; }
@@ -54,14 +55,15 @@ button[data-tooltip]:hover::after,button[data-tooltip]:focus-visible::after {
   opacity:1; transform:translate(-50%,0);
 }
 button:focus-visible, input:focus-visible { outline: 2px solid var(--francium-accent); outline-offset: 2px; }
-#toolbar { height: 72px; background: var(--toolbar); border-bottom: 1px solid var(--border); }
+#toolbar { position:relative; z-index:10; height:72px; background:var(--toolbar);
+  border-bottom:1px solid var(--border); }
 #findbar { height:44px; display:flex; align-items:center; gap:7px; padding:6px 8px;
   background:var(--toolbar); border-bottom:1px solid var(--border); }
 #findbar[hidden] { display:none; }
 #find-input { flex:1; height:32px; min-width:140px; padding:0 12px; border:1px solid var(--border);
   border-radius:16px; background:var(--address); color:var(--text); outline:none; }
 #find-count { min-width:40px; color:var(--muted); font-size:11px; text-align:center; }
-#findbar button { width:30px; height:30px; border:0; border-radius:50%; background:transparent; }
+#findbar button { width:30px; height:30px; border:0; border-radius:8px; background:transparent; }
 #findbar button:hover { background:var(--hover); }
 #zoom-chip { position:fixed; z-index:30; left:50%; top:78px; transform:translateX(-50%);
   padding:5px 10px; border-radius:999px; background:var(--card-bg); color:var(--card-text);
@@ -84,24 +86,24 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--francium-ac
 .favicon-fallback { width: 7px; height: 7px; margin-left: 9px; border-radius: 50%; background: #929297; flex: 0 0 auto; }
 .tab-title { flex: 1; min-width: 0; height: 30px; padding: 0 5px 0 7px; border: 0; background: transparent;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; font-size: 12px; }
-.close { width: 28px; height: 28px; margin-right: 1px; border: 0; border-radius: 50%; background: transparent;
+.close { width: 28px; height: 28px; margin-right: 1px; border: 0; border-radius: 8px; background: transparent;
   opacity: 0; font-size: 16px; line-height: 1; transition: opacity 80ms ease-out, background 80ms ease-out; }
 .tab:hover .close, .tab.active .close { opacity: 1; }
 .close:hover { background: var(--hover); }
-#add { width: 30px; height: 30px; flex: 0 0 30px; margin: 0 2px 1px; border: 0; border-radius: 50%; background: transparent; font-size: 19px; }
+#add { width: 30px; height: 30px; flex: 0 0 30px; margin: 0 2px 1px; border: 0; border-radius: 8px; background: transparent; font-size: 19px; }
 #add:hover { background: var(--hover); }
 .tab-action { width:30px; height:30px; flex:0 0 30px; margin:0 2px 1px; border:0;
-  border-radius:50%; background:transparent; display:grid; place-items:center; }
+  border-radius:8px; background:transparent; display:grid; place-items:center; }
 .tab-action:hover,.tab-action[aria-pressed="true"] { background:var(--hover); }
 .tab-action svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.5;
   stroke-linecap:round; stroke-linejoin:round; }
 #nav { height: 40px; display: flex; align-items: center; gap: 3px; padding: 4px 7px; }
-.navbtn { width: 32px; height: 32px; border: 0; border-radius: 8px; background: transparent; font-size: 17px; }
+.navbtn { width: 30px; height: 30px; border: 0; border-radius: 8px; background: transparent; font-size: 17px; }
 .navbtn:hover { background: var(--hover); }
 .navbtn:disabled { opacity:.38; cursor:default; }
 .navbtn:disabled:hover { background:transparent; }
 .navbtn[aria-pressed="true"] { color:var(--francium-accent); background:var(--hover); }
-.navbtn svg { width:17px; height:17px; fill:none; stroke:currentColor; stroke-width:1.5;
+.navbtn svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.7;
   stroke-linecap:round; stroke-linejoin:round; vertical-align:middle; }
 #address { flex: 1; height: 32px; min-width: 180px; margin: 0 5px; padding: 0 13px; border: 1px solid var(--border);
   border-radius: 16px; background: var(--address); color: var(--text); outline: none; font-size: 13px;
@@ -117,7 +119,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--francium-ac
   font-variant-numeric: tabular-nums; }
 .shield small[hidden] { display: none; }
 .shield:hover, .shield[aria-expanded="true"] { background: var(--hover); }
-#settings { width: 32px; font-size: 15px; }
+#settings { width: 30px; font-size: 15px; }
 #more-menu { position:fixed; z-index:35; top:68px; right:38px; width:214px; display:grid;
   padding:7px; border:1px solid var(--card-border); border-radius:12px;
   background:var(--card-bg); color:var(--card-text); box-shadow:var(--card-shadow); }
