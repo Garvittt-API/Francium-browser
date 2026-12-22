@@ -494,18 +494,20 @@ try {
     Click-Page '#dl'
     Check 'a download with a known size records it' (Wait-Until { @(Downloads-Json | Where-Object { $_.filename -like 'typescript*' -and $_.status -eq 'done' -and $_.total -gt 0 }).Count -eq 1 } 60000)
 
-    Add-Link "'https://codeload.github.com/torvalds/linux/zip/refs/heads/master'"
+    Add-Link "'https://proof.ovh.net/files/10Gb.dat'"
     Click-Page '#dl'
-    [void](Wait-Until { [long](State "downloads.find(d=>d.filename.startsWith('linux'))?.received") -gt 0 } 120000)
+    [void](Wait-Until { [long](State "downloads.find(d=>d.filename.startsWith('10Gb'))?.received") -gt 0 } 120000)
     Click '#downloads'
     Start-Sleep -Seconds 2
-    $one = [long](State "downloads.find(d=>d.filename.startsWith('linux'))?.received")
+    $one = [long](State "downloads.find(d=>d.filename.startsWith('10Gb'))?.received")
     Start-Sleep -Seconds 2
-    $two = [long](State "downloads.find(d=>d.filename.startsWith('linux'))?.received")
-    Check 'the panel reports progress' ($two -gt $one) "$one -> $two bytes"
+    $two = [long](State "downloads.find(d=>d.filename.startsWith('10Gb'))?.received")
+    $percent = Js "document.querySelector('.download[data-status=downloading] .row-sub')?.textContent"
+    Check 'the panel reports progress' ($two -gt $one -and $percent -match '%') "$one -> $two bytes; $percent"
     Shot '24-download-progress'
     Click '[data-action="cancel"]'
     Check 'Cancel stops the download' (Wait-Until { @(Downloads-Json | Where-Object { $_.status -eq 'cancelled' }).Count -eq 1 } 10000) (((Downloads-Json) | ForEach-Object { "$($_.filename)=$($_.status)" }) -join ', ')
+    Check 'the cancelled file is not left in Downloads' (Wait-Until { -not (Get-ChildItem $folder -Filter '10Gb*') } 8000)
     $count = @(Downloads-Json).Count
     Click '#downloads-card [data-action="remove"]'
     Check 'Remove drops one entry' (Wait-Until { @(Downloads-Json).Count -eq $count - 1 })

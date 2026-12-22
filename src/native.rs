@@ -32,27 +32,28 @@ fn read_string(
     Ok(take_pwstr(value))
 }
 
-fn diag(tag: &str, operation: Option<&ICoreWebView2DownloadOperation>) {
-    use std::io::Write;
-    let mut line = tag.to_string();
-    if let Some(operation) = operation {
-        let mut state = COREWEBVIEW2_DOWNLOAD_STATE::default();
-        let mut reason = COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON::default();
-        let mut received = 0_i64;
-        unsafe {
-            let _ = operation.State(&mut state);
-            let _ = operation.InterruptReason(&mut reason);
-            let _ = operation.BytesReceived(&mut received);
-        }
-        line.push_str(&format!(" state={} reason={} received={received}", state.0, reason.0));
+/// `None` while the operation is still running.
+fn finished(
+    operation: &ICoreWebView2DownloadOperation,
+) -> windows_core::Result<Option<(&'static str, u64)>> {
+    let mut state = COREWEBVIEW2_DOWNLOAD_STATE::default();
+    let mut reason = COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON::default();
+    let mut received = 0_i64;
+    unsafe {
+        operation.State(&mut state)?;
+        operation.InterruptReason(&mut reason)?;
+        operation.BytesReceived(&mut received)?;
     }
-    if let Ok(mut file) = fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(std::env::temp_dir().join("francium-diag.txt"))
-    {
-        let _ = writeln!(file, "{line}");
-    }
+    let status = if state == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED {
+        downloads::DONE
+    } else if state != COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED {
+        return Ok(None);
+    } else if reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_CANCELED {
+        downloads::CANCELLED
+    } else {
+        downloads::FAILED
+    };
+    Ok(Some((status, received.max(0) as u64)))
 }
 
 struct Transfer {
@@ -106,10 +107,30 @@ impl Transfers {
         Ok(())
     }
 
+    /// The final state of a download, if it is over. WebView2 does not raise
+    /// `StateChanged` for completion after a deferred Keep, so that path asks.
+    pub fn outcome(&self, id: u64) -> Option<(&'static str, u64)> {
+        let active = self.active.borrow();
+        let transfer = active.get(&id)?;
+        if transfer.question.is_some() {
+            return None;
+        }
+        let operation = &transfer.operation;
+        if let Some(outcome) = finished(operation).ok()? {
+            return Some(outcome);
+        }
+        let (mut received, mut total) = (0_i64, 0_i64);
+        unsafe {
+            operation.BytesReceived(&mut received).ok()?;
+            operation.TotalBytesToReceive(&mut total).ok()?;
+        }
+        let on_disk = fs::metadata(&transfer.path).ok()?.len();
+        (total > 0 && received >= total && on_disk == total as u64)
+            .then_some((downloads::DONE, total as u64))
+    }
+
     /// Answers the Keep or Discard question.
     pub fn answer(&self, id: u64, keep: bool) -> Result<(), String> {
-        let probe = self.active.borrow().get(&id).map(|t| t.operation.clone());
-        diag(&format!("answer {id} keep={keep}"), probe.as_ref());
         let question = self
             .active
             .borrow_mut()
@@ -121,7 +142,6 @@ impl Transfers {
         if let Some((args, deferral)) = question {
             unsafe { args.SetCancel(!keep).and_then(|()| deferral.Complete()) }
                 .map_err(|error| format!("Cannot resolve the download: {error}"))?;
-            diag(&format!("completed {id}"), probe.as_ref());
         }
         Ok(())
     }
@@ -208,29 +228,10 @@ impl Transfers {
                     let Some(operation) = operation else {
                         return Ok(());
                     };
-                    diag("state-changed", Some(&operation));
-                    let mut state = COREWEBVIEW2_DOWNLOAD_STATE::default();
-                    operation.State(&mut state)?;
-                    let status = if state == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED {
-                        downloads::DONE
-                    } else if state == COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED {
-                        let mut reason = COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON::default();
-                        operation.InterruptReason(&mut reason)?;
-                        if reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_CANCELED {
-                            downloads::CANCELLED
-                        } else {
-                            downloads::FAILED
-                        }
-                    } else {
+                    let Some((status, received)) = finished(&operation)? else {
                         return Ok(());
                     };
-                    let mut received = 0_i64;
-                    operation.BytesReceived(&mut received)?;
-                    let _ = state_proxy.send_event(AppEvent::DownloadEnded(
-                        id,
-                        status,
-                        received.max(0) as u64,
-                    ));
+                    let _ = state_proxy.send_event(AppEvent::DownloadEnded(id, status, received));
                     Ok(())
                 })),
                 &mut token,

@@ -92,6 +92,8 @@ pub enum AppEvent {
     DownloadProgress(u64, u64, u64),
     /// Download id, final status, bytes received.
     DownloadEnded(u64, &'static str, u64),
+    /// Ask a kept download whether it has finished.
+    CheckDownload(u64),
     PermissionAsked {
         request: u64,
         tab: u64,
@@ -692,6 +694,17 @@ impl Browser {
             AppEvent::DownloadEnded(id, status, received) => {
                 self.download_ended(id, status, received)?;
             }
+            AppEvent::CheckDownload(id) => {
+                if let Some((status, received)) = self.transfers.outcome(id) {
+                    self.download_ended(id, status, received)?;
+                } else if self
+                    .downloads
+                    .iter()
+                    .any(|entry| entry.id == id && entry.is_active())
+                {
+                    self.check_download_later(id);
+                }
+            }
             AppEvent::PermissionAsked {
                 request,
                 tab,
@@ -918,6 +931,14 @@ impl Browser {
         self.render()
     }
 
+    fn check_download_later(&self, id: u64) {
+        let proxy = self.proxy.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(500));
+            let _ = proxy.send_event(AppEvent::CheckDownload(id));
+        });
+    }
+
     fn permission_asked(
         &mut self,
         request: u64,
@@ -982,7 +1003,9 @@ impl Browser {
                     }
                 }
                 self.transfers.answer(id, keep)?;
-                // It may have finished while the question was open.
+                if keep {
+                    self.check_download_later(id);
+                }
                 self.save_downloads()?;
             }
             Question::Permission {
