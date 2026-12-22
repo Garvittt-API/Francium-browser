@@ -210,7 +210,11 @@ mod tests {
         assert!(newtab.contains("Francium"));
         assert!(newtab.contains("data:image/png;base64,"));
         assert!(!newtab.contains("__LOGO_DATA_URI__"));
-        assert!(!toolbar_html().contains("ntp"));
+        // The base64 of the embedded logo may spell anything.
+        let markup = toolbar_html()
+            .replace(&png_data_uri(LOGO_MARK), "")
+            .replace(&png_data_uri(LOGO_MARK_DARK), "");
+        assert!(!markup.contains("ntp"));
         assert!(toolbar_html().contains("strict_https"));
     }
 
