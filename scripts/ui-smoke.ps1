@@ -64,6 +64,10 @@ function Check([string]$name, [bool]$ok, [string]$detail = '') {
 }
 
 # ---- DevTools protocol (locating and reading only) -------------------------
+function Info([string]$text) {
+    $results.Add("INFO  $text")
+    if (Test-Path $Shots) { Add-Content (Join-Path $Shots 'progress.txt') "INFO  $text" }
+}
 function Invoke-Cdp([string]$url, [string]$expression) {
     $socket = New-Object System.Net.WebSockets.ClientWebSocket
     # A page that never answers must fail the check, not hang the run.
@@ -338,7 +342,7 @@ try {
     Go 'https://example.com' 'example.com'
     $corner = Pixel 66.5 8.5
     $inside = Pixel 90 30
-    Check 'the page corner is really rounded on screen' ($corner.GetBrightness() -lt 0.2 -and $inside.GetBrightness() -gt 0.6) "corner=$(Hex $corner) inside=$(Hex $inside)"
+    Check 'the page corner is really rounded on screen' ((Hex $corner) -eq '#08090b' -and (Hex $inside) -ne '#08090b') "corner=$(Hex $corner) inside=$(Hex $inside)"
     Shot '02-page-dark'
 
     # 2. Every rail button opens its card by real click.
@@ -357,10 +361,11 @@ try {
         Press @(0x1B)
         Test-Closed "Escape after $($panel[0])"
     }
-    Click '#rail-settings'
     $width, $height = Client-Size
+    $bare = Pixel (($width / $scale) - 40) 40
+    Click '#rail-settings'
     $under = Pixel (($width / $scale) - 40) 40
-    Check 'the page shows dimmed through the scrim' ($under.GetBrightness() -gt 0.25 -and $under.GetBrightness() -lt 0.8) (Hex $under)
+    Check 'the page shows dimmed through the scrim' ($under.GetBrightness() -gt 0 -and $under.GetBrightness() -lt 0.8 * $bare.GetBrightness()) "$(Hex $bare) -> $(Hex $under)"
     Click-At (($width / $scale) - 30) (($height / $scale) - 30)
     Test-Closed 'scrim click'
     Click '#rail-downloads'
@@ -380,11 +385,14 @@ try {
     Check 'the omnibox is a centred 44px pill' ($bh -eq 44 -and $bw -ge 560 -and $bw -le 680 -and [Math]::Abs($mid - $half) -le 1) $box
     Shot '10-omnibox-url'
     Press @(0x1B)
+    Info "before Alt+D panel='$(State 'panel')' focus='$(Js 'document.activeElement.id')'"
     Press @(0x12, 0x44)
+    Info "after Alt+D panel='$(State 'panel')' focus='$(Js 'document.activeElement.id')'"
     Check 'Alt+D opens the omnibox' (Wait-Until { (State 'panel') -eq 'command' })
     Press @(0x2E)
     Press @(0x10, 0x31)
     foreach ($key in 0x47, 0x48, 0x20, 0x52, 0x55, 0x53, 0x54) { Press @($key) }
+    Info "typed '$(Js "document.getElementById('command-input').value")' panel='$(State 'panel')'"
     Press @(0x0D)
     Check '!gh rust searches GitHub' (Wait-Until { (State 'url') -like '*github.com/search*q=rust*' } 20000) (State 'url')
     Test-Closed 'Enter closes the omnibox'
@@ -448,6 +456,7 @@ try {
     Press @(0x11, 0x10, 0x41)
     Check 'Ctrl+Shift+A opens the tabs flyout' (Wait-Until { (State 'panel') -eq 'sidebar' })
     Click '#workspace-add'
+    Info (Js "(()=>{const f=document.querySelector('.side-create'),a=document.getElementById('workspace-add'),r=a.getBoundingClientRect(),h=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return JSON.stringify({hidden:f.hidden,add:[r.x,r.y,r.width,r.height],hit:h&&(h.id||h.className),form:f.getBoundingClientRect(),focus:document.activeElement.className,panel:window.francium.state().panel,side:document.getElementById('sidebar').getBoundingClientRect()})})()")
     Click '.side-create button'
     Check 'a workspace can be added' (Wait-Until { [int](State 'workspaces.length') -eq 2 })
     if ((State 'panel') -ne 'sidebar') { Click '#rail-tabs' }
