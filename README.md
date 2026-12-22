@@ -57,7 +57,7 @@
 
 ## ✦ What's New in v0.1.2 — Vertical Rail Redesign
 
-- **Frameless Windows 11 window** with native DWM rounded corners and custom `— □ ✕` window controls.
+- **Frameless Windows 11 window** with native DWM rounded corners and custom `— □ ✕` window controls at the top right.
 - **Slim 58px left vertical icon rail** replacing the old top toolbar and horizontal tab strip.
 - **Rounded floating content viewport** inset 8px with real Win32 rounded regions (`SetWindowRgn`).
 - **Floating panels & cards**:

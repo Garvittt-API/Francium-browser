@@ -1,6 +1,9 @@
 use serde_json::Value;
 use tao::window::Window;
-use wry::{Rect, dpi::LogicalSize};
+use wry::{
+    Rect,
+    dpi::{LogicalSize, PhysicalPosition, PhysicalSize},
+};
 
 /// The icon rail on the left.
 pub const RAIL_WIDTH: f64 = 58.0;
@@ -133,25 +136,13 @@ pub fn chrome_width(pinned: bool) -> f64 {
     RAIL_WIDTH + if pinned { PINNED_WIDTH } else { 0.0 }
 }
 
-/// Bounds of the single shell WebView: normally just the rail. It takes the
-/// whole client area for an overlay, and for the find bar, where it sits below
-/// the pages so that they cover all but the chrome.
-pub fn shell_bounds(
-    width: f64,
-    height: f64,
-    pinned: bool,
-    find_open: bool,
-    overlay_open: bool,
-) -> ViewBounds {
-    ViewBounds {
-        x: 0.0,
-        y: 0.0,
-        width: if overlay_open || find_open {
-            width
-        } else {
-            chrome_width(pinned).min(width)
-        },
-        height,
+/// The single shell WebView always fills the client area; a window region
+/// decides which parts of it are there. Physical pixels, so that no rounding
+/// leaves a gap at the right or bottom edge.
+pub fn shell_bounds((width, height): (u32, u32)) -> Rect {
+    Rect {
+        position: PhysicalPosition::new(0, 0).into(),
+        size: PhysicalSize::new(width, height).into(),
     }
 }
 
@@ -221,17 +212,6 @@ mod tests {
         // Smaller than the chrome: never negative.
         let tiny = content_bounds(40.0, 4.0, false, false).view_bounds();
         assert_eq!((tiny.width, tiny.height), (0.0, 0.0));
-    }
-
-    #[test]
-    fn the_shell_is_a_rail_until_something_needs_the_window() {
-        let size = |pinned, find, overlay| {
-            shell_bounds(1200.0, 800.0, pinned, find, overlay).physical(1.0)
-        };
-        assert_eq!(size(false, false, false), (0, 0, 58, 800));
-        assert_eq!(size(true, false, false), (0, 0, 318, 800));
-        assert_eq!(size(false, false, true), (0, 0, 1200, 800));
-        assert_eq!(size(false, true, false), (0, 0, 1200, 800));
     }
 
     #[test]

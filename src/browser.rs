@@ -200,14 +200,16 @@ pub struct Browser {
     proxy: EventLoopProxy<AppEvent>,
     web_context: WebContext,
     shell: WebView,
-    shell_bounds: Option<ui::ViewBounds>,
-    shell_region: Option<Region>,
+    /// Client size the shell was last sized to.
+    shell_size: Option<(u32, u32)>,
+    shell_areas: Option<Vec<window_chrome::Rect>>,
     /// Scale factor, maximised state and theme at the last layout pass.
     scale: f64,
     maximized: bool,
     dark: bool,
     /// Logical client size at the last layout pass.
-    client_size: (f64, f64),
+    /// Client area in physical pixels.
+    client_size: (u32, u32),
     find_open: bool,
     ui_ready: bool,
     compact_mode: bool,
@@ -420,16 +422,10 @@ impl Browser {
         let mut web_context = WebContext::new(Some(web_data));
 
         let ui_proxy = proxy.clone();
-        let initial_bounds = ui::shell_bounds(
-            ui::logical_width(window),
-            ui::logical_height(window),
-            settings.vertical_tabs,
-            false,
-            false,
-        );
+        let initial_bounds = ui::shell_bounds(window.inner_size().into());
         let shell = webview_builder(&mut web_context)
             .with_html(ui::toolbar_html())
-            .with_bounds(initial_bounds.rect())
+            .with_bounds(initial_bounds)
             .with_transparent(true)
             .with_browser_accelerator_keys(false)
             .with_ipc_handler(move |request| {
@@ -453,12 +449,12 @@ impl Browser {
             proxy,
             web_context,
             shell,
-            shell_bounds: Some(initial_bounds),
-            shell_region: None,
-            scale: window.scale_factor(),
+            shell_size: Some(window.inner_size().into()),
+            shell_areas: None,
+            scale: window_chrome::scale_of(window),
             maximized: window.is_maximized(),
             dark,
-            client_size: (ui::logical_width(window), ui::logical_height(window)),
+            client_size: window.inner_size().into(),
             find_open: false,
             ui_ready: false,
             compact_mode: false,
@@ -732,10 +728,10 @@ impl Browser {
     /// any command that may have created one, or a new or re-hydrated tab would
     /// cover an open overlay.
     fn apply_layout(&mut self, window: &Window) -> Result<(), String> {
-        self.client_size = (ui::logical_width(window), ui::logical_height(window));
-        self.scale = window.scale_factor();
+        self.client_size = window.inner_size().into();
+        self.scale = window_chrome::scale_of(window);
         self.maximized = window.is_maximized();
-        let (width, height) = self.client_size;
+        let (width, height) = (ui::logical_width(window), ui::logical_height(window));
         let content = ui::content_bounds(width, height, self.pinned(), self.find_open);
         for tab in &mut self.tabs {
             tab.bounds = content;
@@ -746,40 +742,30 @@ impl Browser {
         self.apply_shell()
     }
 
-    /// Sizes and stacks the shell. Separate so that questions raised by a
-    /// page, which arrive without a window at hand, can still be shown.
+    /// Sizes, shapes and stacks the shell. Separate so that questions raised
+    /// by a page, which arrive without a window at hand, can still be shown.
     fn apply_shell(&mut self) -> Result<(), String> {
-        let overlay = self.panel.is_overlay();
-        let (width, height) = self.client_size;
-        let target = ui::shell_bounds(width, height, self.pinned(), self.find_open, overlay);
-        if self.shell_bounds != Some(target) {
+        if self.shell_size != Some(self.client_size) {
             self.shell
-                .set_bounds(target.rect())
+                .set_bounds(ui::shell_bounds(self.client_size))
                 .map_err(display_error)?;
-            self.shell_bounds = Some(target);
+            self.shell_size = Some(self.client_size);
         }
-        // Leave the resize strip at the window edges to the main window. An
-        // overlay is modal, so its scrim may cover the edges.
-        let region = (!overlay && !self.maximized).then(|| {
-            let (_, _, shell_width, shell_height) = target.physical(self.scale);
-            let edge = (window_chrome::RESIZE_BORDER * self.scale).round() as i32;
-            let spans_window = shell_width >= (width * self.scale).round() as i32;
-            Region {
-                hwnd: window_chrome::handle_of(&self.shell),
-                area: window_chrome::Rect {
-                    left: edge,
-                    top: edge,
-                    right: shell_width - if spans_window { edge } else { 0 },
-                    bottom: shell_height - edge,
-                },
-                diameter: 0,
-            }
+        // An overlay is modal, so it gets the whole window.
+        let areas = (!self.panel.is_overlay()).then(|| {
+            window_chrome::shell_areas(
+                (self.client_size.0 as i32, self.client_size.1 as i32),
+                self.scale,
+                ui::chrome_width(self.pinned()),
+                self.find_open,
+                self.maximized,
+            )
         });
-        if self.shell_region != region {
-            window_chrome::set_region(&self.shell, region)?;
-            self.shell_region = region;
+        if self.shell_areas != areas {
+            window_chrome::set_shell_region(&self.shell, areas.as_deref())?;
+            self.shell_areas = areas;
         }
-        window_chrome::set_z_order(&self.shell, overlay)
+        window_chrome::raise(&self.shell)
     }
 
     /// CSS cannot round a native child window, so each page window is clipped
@@ -801,7 +787,7 @@ impl Browser {
                 _ => tab.bounds.view_bounds(),
             };
             let (_, _, width, height) = bounds.physical(scale);
-            let wanted = Some(Region {
+            let wanted = Region {
                 hwnd,
                 area: window_chrome::Rect {
                     left: 0,
@@ -810,11 +796,11 @@ impl Browser {
                     bottom: height,
                 },
                 diameter: (ui::FRAME_RADIUS * 2.0 * scale).round() as i32,
-            });
+            };
             // A re-created WebView has a new handle and starts unclipped.
-            if tab.region != wanted {
+            if tab.region != Some(wanted) {
                 window_chrome::set_region(webview, wanted)?;
-                tab.region = wanted;
+                tab.region = Some(wanted);
             }
         }
         Ok(())

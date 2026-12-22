@@ -64,17 +64,27 @@
     const anchor = target.getBoundingClientRect();
     const size = tooltip.getBoundingClientRect();
     const view = document.documentElement;
-    // Without an overlay the shell may be only the rail, so the tip goes below
-    // the control; with one there is room beside it.
+    // Without an overlay the shell is clipped to the rail, the window buttons
+    // and the find bar, so a tip has to stay inside the part that owns it.
     let left = anchor.left + (anchor.width - size.width) / 2;
     let top = anchor.bottom + 1;
-    if (state?.panel && target.closest("#rail")) {
+    let minimum = 1;
+    let maximum = view.clientWidth - size.width - 1;
+    if (target.closest("#rail, #sidebar.docked") && !state?.panel) {
+      const rail = state?.pinned ? 318 : 58;
+      minimum = 7;
+      maximum = rail - size.width - 1;
+      if (top + size.height > view.clientHeight - 7) top = anchor.top - size.height - 2;
+    } else if (state?.panel && target.closest("#rail")) {
       left = anchor.right + 10;
+      top = anchor.top + (anchor.height - size.height) / 2;
+    } else if (target.closest("#findbar")) {
+      left = anchor.left - size.width - 4;
       top = anchor.top + (anchor.height - size.height) / 2;
     } else if (top + size.height > view.clientHeight - 2) {
       top = anchor.top - size.height - 2;
     }
-    tooltip.style.left = `${Math.max(1, Math.min(view.clientWidth - size.width - 1, left))}px`;
+    tooltip.style.left = `${Math.max(minimum, Math.min(maximum, left))}px`;
     tooltip.style.top = `${Math.max(1, top)}px`;
     tooltip.classList.add("visible");
   };
@@ -135,7 +145,6 @@
     body.classList.toggle("pinned", Boolean(next.pinned));
     body.classList.toggle("glass", Boolean(next.glass_ui));
     body.classList.toggle("compact-mode", Boolean(next.compact_mode));
-    body.classList.toggle("find-open", Boolean(next.find_open));
     body.classList.toggle("overlay-open", Boolean(next.panel));
     if (changed) hideTip();
 

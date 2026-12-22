@@ -38,6 +38,12 @@ public static class Native {
   [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, ref POINT p);
   [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr h, uint command);
   [DllImport("user32.dll")] public static extern int GetWindowRgnBox(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] public static extern int GetWindowRgn(IntPtr h, IntPtr region);
+  [DllImport("gdi32.dll")] public static extern IntPtr CreateRectRgn(int l, int t, int r, int b);
+  [DllImport("gdi32.dll")] public static extern bool PtInRegion(IntPtr region, int x, int y);
+  [DllImport("gdi32.dll")] public static extern int GetRegionData(IntPtr region, int size, byte[] data);
+  [DllImport("gdi32.dll")] public static extern bool DeleteObject(IntPtr h);
+  [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] public static extern bool IsChild(IntPtr parent, IntPtr h);
   [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT p);
@@ -170,21 +176,59 @@ function Shot([string]$name) {
     $bitmap.Save((Join-Path $Shots "$name.png"), [System.Drawing.Imaging.ImageFormat]::Png)
     $graphics.Dispose(); $bitmap.Dispose()
 }
-function Test-OverlayOpen([string]$name, [string]$selector) {
+# The shell's window region. $null means no region: the whole window.
+function Shell-Region([scriptblock]$use) {
+    $region = [Native]::CreateRectRgn(0, 0, 0, 0)
+    try {
+        if ([Native]::GetWindowRgn($script:shell, $region) -eq 0) { return $null }
+        return & $use $region
+    }
+    finally { [void][Native]::DeleteObject($region) }
+}
+# The region as the rectangles Windows stores (horizontal bands of the union).
+function Region-Rects {
+    $rects = Shell-Region {
+        param($region)
+        $data = New-Object byte[] ([Native]::GetRegionData($region, 0, $null))
+        [void][Native]::GetRegionData($region, $data.Length, $data)
+        foreach ($i in 0..([BitConverter]::ToInt32($data, 8) - 1)) {
+            $at = 32 + 16 * $i
+            '({0},{1},{2},{3})' -f (0..3 | ForEach-Object { [BitConverter]::ToInt32($data, $at + 4 * $_) })
+        }
+    }
+    if ($null -eq $rects) { 'full' } else { $rects -join ' ' }
+}
+# Whether the shell owns a client pixel (physical).
+function Shell-Covers([int]$x, [int]$y) {
+    $inside = Shell-Region { param($region) [Native]::PtInRegion($region, $x, $y) }
+    return ($null -eq $inside) -or $inside
+}
+# Rail and window buttons belong to the shell; the middle belongs to the page.
+function Test-Union([int]$rail = 58) {
     $width, $height = Client-Size
-    $open = Wait-Until { (Get-Shell).W -eq $width -and (Get-Shell).H -eq $height }
+    $edge = if ([Native]::IsZoomed($script:window)) { 0 } else { Px 6 }
+    $controls = $width - (Px 148)
+    ($null -ne (Shell-Region { 1 })) -and
+    (Shell-Covers $edge (Px 200)) -and (Shell-Covers ((Px $rail) - 1) (Px 200)) -and
+    (-not (Shell-Covers (Px $rail) (Px 200))) -and
+    (Shell-Covers $controls $edge) -and (Shell-Covers ($width - $edge - 1) ((Px 44) - 1)) -and
+    (-not (Shell-Covers ($controls - 1) (Px 20))) -and (-not (Shell-Covers ($width - (Px 70)) (Px 44))) -and
+    (-not (Shell-Covers ([int]($width / 2)) ([int]($height / 2)))) -and
+    ($edge -eq 0 -or -not (Shell-Covers ($edge - 1) (Px 200)))
+}
+function Test-OverlayOpen([string]$name, [string]$selector) {
+    $open = Wait-Until { (Region-Rects) -eq 'full' }
     $top = (Get-Children)[0].Handle -eq $script:shell
-    Check "$name expands the shell to the window" $open "shell=$((Get-Shell).W)x$((Get-Shell).H) client=${width}x$height"
-    Check "$name raises it above page WebViews" $top
+    Check "$name gives the shell the whole window" $open "region=$(Region-Rects)"
+    Check "$name is above page WebViews" $top
     $x, $y = Locate $selector
     $hit = [Native]::WindowFromPoint((Screen-Point $x $y))
     Check "$name is visible and hit-testable on screen" ([Native]::IsChild($script:shell, $hit))
     Start-Sleep -Milliseconds 400
 }
 function Test-Closed([string]$name, [int]$rail = 58) {
-    $width, $height = Client-Size
-    $closed = Wait-Until { (Get-Shell).W -eq (Px $rail) -and (Get-Shell).H -eq $height }
-    Check "$name returns the shell to ${rail}px" $closed "width=$((Get-Shell).W) expected=$(Px $rail)"
+    $closed = Wait-Until { Test-Union $rail }
+    Check "$name restores the rail and window-button region" $closed "region=$(Region-Rects)"
 }
 function Region-Of($page) {
     $box = New-Object Native+RECT
@@ -258,8 +302,10 @@ function Start-Francium {
     if (-not $found) { throw 'The shell WebView never became ready.' }
     $script:scale = [double](Js 'window.devicePixelRatio')
     Start-Sleep -Seconds 2
-    $script:shell = (Get-Children | Where-Object { [Math]::Abs($_.W - 58 * $scale) -le 1 } | Select-Object -First 1).Handle
-    Check 'the shell is a 58px rail at start' ($null -ne $shell) "scale=$scale"
+    $width, $height = Client-Size
+    $script:shell = (Get-Children)[0].Handle
+    $top = (Get-Children)[0]
+    Check 'the shell fills the window and is on top' ($top.X -eq 0 -and $top.Y -eq 0 -and $top.W -eq $width -and $top.H -eq $height) "scale=$scale dpi=$([Native]::GetDpiForWindow($window))"
 }
 function Set-Theme([int]$light) {
     $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
@@ -332,7 +378,8 @@ try {
     $width, $height = Client-Size
     $outer = Window-Rect
     Check 'the window has no title bar or native border' ($outer.Right - $outer.Left -eq $width -and $outer.Bottom - $outer.Top -eq $height) "window=$($outer.Right - $outer.Left)x$($outer.Bottom - $outer.Top) client=${width}x$height"
-    Check 'the rail spans the full height' ((Get-Shell).H -eq $height -and (Get-Shell).X -eq 0 -and (Get-Shell).Y -eq 0)
+    Check 'the region is the rail plus the window buttons' (Test-Union)
+    Info "normal region $(Region-Rects) client=${width}x$height dpi=$([Native]::GetDpiForWindow($window))"
     Check 'the page is inset at x=66 y=8' (Test-Framed) "page=$((Get-Pages)[0].X),$((Get-Pages)[0].Y) $((Get-Pages)[0].W)x$((Get-Pages)[0].H)"
     Check 'the page window has a rounded region (SetWindowRgn)' ((Region-Of (Get-Pages)[0]) -eq 3)
     Check 'DWM accepted the rounded-corner preference' (@(Get-Content (Join-Path $data 'Francium\ui.log') | Where-Object { $_ -like 'chrome:dwm-corner=0x00000000*' }).Count -eq 1) (@(Get-Content (Join-Path $data 'Francium\ui.log') -TotalCount 1) -join '')
@@ -362,9 +409,9 @@ try {
         Test-Closed "Escape after $($panel[0])"
     }
     $width, $height = Client-Size
-    $bare = Pixel (($width / $scale) - 40) 40
+    $bare = Pixel (($width / $scale) - 40) 100
     Click '#rail-settings'
-    $under = Pixel (($width / $scale) - 40) 40
+    $under = Pixel (($width / $scale) - 40) 100
     Check 'the page shows dimmed through the scrim' ($under.GetBrightness() -gt 0 -and $under.GetBrightness() -lt 0.8 * $bare.GetBrightness()) "$(Hex $bare) -> $(Hex $under)"
     Click-At (($width / $scale) - 30) (($height / $scale) - 30)
     Test-Closed 'scrim click'
@@ -375,6 +422,26 @@ try {
     Click '#more-menu [data-cmd="settings"]'
     Test-OverlayOpen 'Settings from the More menu' '#settings-card'
     Press @(0x1B)
+
+    # Window buttons at the top right; the page keeps every other click.
+    $width, $height = Client-Size
+    $placed = Js "(()=>{const r=i=>document.getElementById(i).getBoundingClientRect();const c=r('win-close'),m=r('win-max'),n=r('win-min');return [n.width,n.height,n.top,innerWidth-c.right,m.left-n.right,c.left-m.right,document.querySelectorAll('#rail .win').length].join()})()"
+    Check 'three 42x32 buttons sit at top 6, right 8, outside the rail' ($placed -eq '42,32,6,8,0,0,0') $placed
+    foreach ($id in 'win-min', 'win-max', 'win-close') {
+        $x, $y = Locate "#$id"
+        Check "$id is hit-testable at the top right" ($x -gt ($width / $scale) - 148 -and $y -lt 44 -and [Native]::IsChild($script:shell, [Native]::WindowFromPoint((Screen-Point $x $y))))
+    }
+    [void](Page-Js "(()=>{window.__hits=[];addEventListener('mousedown',e=>__hits.push(Math.round(e.clientX)+','+Math.round(e.clientY)),true);return 1})()")
+    Click-At (($width / $scale) / 2) (($height / $scale) / 2)
+    Click-At (($width / $scale) - 70) 70
+    Click-At 90 20
+    Check 'clicks in the middle, under the buttons and left of them reach the page' ([int](Page-Js '__hits.length') -eq 3) (Page-Js '__hits.join(" ")')
+    $before = Window-Rect
+    $x, $y = Locate '#win-min'
+    $from = Screen-Point $x $y
+    Drag $from.X $from.Y -150 90
+    $after = Window-Rect
+    Check 'dragging from a window button does not move the window' ($before.Left -eq $after.Left -and $before.Top -eq $after.Top -and -not [Native]::IsIconic($window))
 
     # 3. Floating omnibox.
     Click-Page 'body'
@@ -406,6 +473,9 @@ try {
     Press @(0x11, 0x46)
     Check 'find moves the page below the find bar' (Test-Framed 66 60) "page.y=$((Get-Pages)[0].Y)"
     Shot '11-find'
+    $width, $height = Client-Size
+    $x, $y = Locate '#find-input'
+    Check 'the find bar is part of the region' ([Native]::IsChild($script:shell, [Native]::WindowFromPoint((Screen-Point $x $y))) -and -not (Shell-Covers ([int]($width / 2)) ([int]($height / 2)))) "region=$(Region-Rects)"
     Click '#find-close'
     Check 'closing find restores the page' (Test-Framed)
     Test-Closed 'closing find'
@@ -497,7 +567,7 @@ try {
         $dw = ($n.Right - $n.Left) - 900
         $dh = ($n.Bottom - $n.Top) - 600
         $ok = [Math]::Abs($dw - [Math]::Abs($dx)) -le 3 -and [Math]::Abs($dh - [Math]::Abs($dy)) -le 3
-        Check "resize from the $name" ($ok -and (Test-Framed) -and (Region-Of (Get-Pages)[0]) -eq 3 -and (Get-Shell).H -eq (Client-Size)[1]) "grew by $dw x $dh"
+        Check "resize from the $name" ($ok -and (Test-Framed) -and (Region-Of (Get-Pages)[0]) -eq 3 -and (Get-Shell).H -eq (Client-Size)[1] -and (Get-Shell).W -eq (Client-Size)[0] -and (Test-Union)) "grew by $dw x $dh region=$(Region-Rects)"
     }
     Shot '19-resized'
 
@@ -526,7 +596,9 @@ try {
     $width, $height = Client-Size
     Check 'maximized fills exactly the work area' ($width -eq $work.Width -and $height -eq $work.Height) "client=${width}x$height work=$($work.Width)x$($work.Height)"
     Check 'the maximized page is framed' (Test-Framed)
-    Check 'the maximize button shows Restore' (Wait-Until { (Js "document.getElementById('win-max').dataset.tip") -eq 'Restore' })
+    Check 'the maximized region moves the button box and drops the inset' (Test-Union)
+    Info "maximized region $(Region-Rects) client=${width}x$height"
+    Check 'the maximize button shows the restore icon' (Wait-Until { (Js "document.querySelector('#win-max use').getAttribute('href')+document.getElementById('win-max').getAttribute('aria-label')") -eq '#i-win-restoreRestore' })
     Shot '20-maximized'
     Click '#win-max'
     Check 'the restore button restores' (Wait-Until { -not [Native]::IsZoomed($window) })

@@ -51,19 +51,19 @@
     <symbol id="i-inbox" viewBox="0 0 18 18"><path d="M3 10 4.800 4.200A1.500 1.500 0 0 1 6.200 3h5.6a1.500 1.500 0 0 1 1.400 1.200L15 10v3.500A1.500 1.500 0 0 1 13.500 15h-9A1.500 1.500 0 0 1 3 13.500zM3 10h3.500l1 2h3l1-2H15"/></symbol>
     <symbol id="i-library" viewBox="0 0 18 18"><path d="M4 3v12M7.500 3v12M11 3.500l3.800 11"/></symbol>
     <symbol id="i-tabs" viewBox="0 0 18 18"><rect x="3" y="6" width="9" height="9" rx="2"/><path d="M6 3h7a2 2 0 0 1 2 2v7"/></symbol>
-    <symbol id="i-win-min" viewBox="0 0 10 10"><path d="M1 5h8"/></symbol>
-    <symbol id="i-win-max" viewBox="0 0 10 10"><rect x="1.500" y="1.500" width="7" height="7" rx="1"/></symbol>
-    <symbol id="i-win-restore" viewBox="0 0 10 10"><path d="M3.500 3V1.500h5v5H7M1.500 3.500h5v5h-5z"/></symbol>
+    <symbol id="i-win-min" viewBox="0 0 16 16"><path d="M3 8h10"/></symbol>
+    <symbol id="i-win-max" viewBox="0 0 16 16"><rect x="3" y="3" width="10" height="10" rx="1.500"/></symbol>
+    <symbol id="i-win-restore" viewBox="0 0 16 16"><path d="M5.500 5V3.500A.500.500 0 0 1 6 3h6.500a.500.500 0 0 1 .500.500V10a.500.500 0 0 1-.500.500H11"/><rect x="3" y="5.500" width="7.500" height="7.500" rx="1"/></symbol>
+    <symbol id="i-win-close" viewBox="0 0 16 16"><path d="m3.500 3.500 9 9M12.500 3.500l-9 9"/></symbol>
   </svg>
 
-  <div id="backdrop" aria-hidden="true"></div>
+  <div id="window-controls" class="window-controls">
+    <button class="win" id="win-min" data-cmd="window_minimize" aria-label="Minimize"><svg viewBox="0 0 16 16"><use href="#i-win-min"/></svg></button>
+    <button class="win" id="win-max" data-cmd="window_toggle_maximize" aria-label="Maximize"><svg viewBox="0 0 16 16"><use href="#i-win-max"/></svg></button>
+    <button class="win" id="win-close" data-cmd="window_close" aria-label="Close"><svg viewBox="0 0 16 16"><use href="#i-win-close"/></svg></button>
+  </div>
 
   <nav id="rail" aria-label="Browser rail">
-    <div id="window-controls">
-      <button class="win" id="win-min" data-cmd="window_minimize" data-tip="Minimize" aria-label="Minimize"><svg viewBox="0 0 10 10"><use href="#i-win-min"/></svg></button>
-      <button class="win" id="win-max" data-cmd="window_toggle_maximize" data-tip="Maximize" aria-label="Maximize"><svg viewBox="0 0 10 10"><use href="#i-win-max"/></svg></button>
-      <button class="win" id="win-close" data-cmd="window_close" data-tip="Close" aria-label="Close"><svg viewBox="0 0 10 10"><path d="m1.500 1.500 7 7M8.500 1.500l-7 7"/></svg></button>
-    </div>
     <div class="rail-group">
       <button class="rail-btn" id="rail-home" data-cmd="home" data-tip="Home" aria-label="Francium home"><span class="mark">F</span></button>
       <button class="rail-btn" id="rail-tabs" data-cmd="sidebar-toggle" data-tip="Tabs" aria-label="Tabs and workspaces"><svg class="icon"><use href="#i-tabs"/></svg><small id="rail-tab-count">1</small></button>
