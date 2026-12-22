@@ -13,7 +13,7 @@
 [![Rust](https://img.shields.io/badge/built%20with-Rust-000000?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Engine](https://img.shields.io/badge/engine-WebView2-4F8CFF?style=flat-square)](https://learn.microsoft.com/microsoft-edge/webview2/)
 [![Telemetry](https://img.shields.io/badge/telemetry-zero-2ea44f?style=flat-square)](#privacy--features)
-[![Tests](https://img.shields.io/badge/tests-21%20passing-2ea44f?style=flat-square)](#verification)
+[![Tests](https://img.shields.io/badge/tests-22%20passing-2ea44f?style=flat-square)](#verification)
 
 [**Download Installer**](https://github.com/Garvittt-API/Francium-browser/releases/latest) · [**Portable Zip**](https://github.com/Garvittt-API/Francium-browser/releases/latest) · [**Build from Source**](#build-from-source) · [**Privacy & Settings**](#privacy--features)
 
@@ -251,7 +251,7 @@ Francium is intentionally minimal and uses WebView2 rather than a patched Chromi
 Current test and packaging baseline:
 
 - `cargo fmt --check` — passed
-- `cargo test` — **21/21 passed**
+- `cargo test` — **22/22 passed**
 - `.\build.ps1` — passed
 - `.\scripts\build-installer.ps1` — passed
 - `.\scripts\package.ps1` — passed (reproducible SHA-256 across repeated runs)

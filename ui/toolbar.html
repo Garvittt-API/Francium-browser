@@ -8,6 +8,17 @@
   </style>
 </head>
 <body>
+  <script>
+    window.ipc?.postMessage(JSON.stringify({cmd:"ui-start"}));
+    window.addEventListener("error", event => {
+      window.ipc?.postMessage(JSON.stringify({
+        cmd:"ui-error",
+        message:event.message || "Unknown toolbar JavaScript error",
+        source:event.filename || "",
+        line:event.lineno || 0
+      }));
+    });
+  </script>
   <header id="toolbar">
     <div id="tabs" role="tablist" aria-label="Tabs"></div>
     <div id="nav">
@@ -48,14 +59,14 @@
     </footer>
   </section>
   <section id="more-menu" hidden aria-label="More browser actions">
-    <button data-command="new">New tab</button>
-    <button data-command="bookmark-toggle">Bookmark page</button>
-    <button data-command="library-open">Bookmarks &amp; history</button>
-    <button data-command="reader-toggle">Reader mode</button>
-    <button data-command="split-toggle">Split view</button>
-    <button data-command="focus-toggle">Focus mode</button>
-    <button data-command="sidebar-toggle">Vertical tabs / workspaces</button>
-    <button data-command="devtools">Developer tools</button>
+    <button data-command="new"><svg aria-hidden="true" viewBox="0 0 18 18"><path d="M9 3v12M3 9h12"/></svg><span>New tab</span></button>
+    <button data-command="bookmark-toggle"><svg aria-hidden="true" viewBox="0 0 18 18"><path d="m9 2 2.1 4.3 4.7.7-3.4 3.3.8 4.7L9 12.8l-4.2 2.2.8-4.7-3.4-3.3 4.7-.7L9 2Z"/></svg><span>Bookmark page</span></button>
+    <button data-command="library-open"><svg aria-hidden="true" viewBox="0 0 18 18"><path d="M3 3.5h12v11H3zM6 6h6M6 9h6M6 12h4"/></svg><span>Bookmarks &amp; history</span></button>
+    <button data-command="reader-toggle"><svg aria-hidden="true" viewBox="0 0 18 18"><path d="M3 3.5h12v11H3zM6 6.5h6M6 9h6M6 11.5h4"/></svg><span>Reader mode</span></button>
+    <button data-command="split-toggle"><svg aria-hidden="true" viewBox="0 0 18 18"><path d="M3 3.5h12v11H3zM9 3.5v11"/></svg><span>Split view</span></button>
+    <button data-command="focus-toggle"><svg aria-hidden="true" viewBox="0 0 18 18"><path d="M6 2.5H3v3M12 2.5h3v3M6 15.5H3v-3M12 15.5h3v-3M7 7h4v4H7z"/></svg><span>Focus mode</span></button>
+    <button data-command="sidebar-toggle"><svg aria-hidden="true" viewBox="0 0 18 18"><path d="M3 3.5h12v11H3zM7 3.5v11M9.5 6h3M9.5 9h3M9.5 12h2"/></svg><span>Vertical tabs / workspaces</span></button>
+    <button data-command="devtools"><svg aria-hidden="true" viewBox="0 0 18 18"><path d="m5 5-3 4 3 4M13 5l3 4-3 4M10.5 3 7.5 15"/></svg><span>Developer tools</span></button>
   </section>
   <section id="findbar" hidden aria-label="Find in page">
     <input id="find-input" autocomplete="off" placeholder="Find in page">

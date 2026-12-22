@@ -1,4 +1,5 @@
 (() => {
+  window.ipc?.postMessage(JSON.stringify({ cmd:"ui-overlay-start" }));
   if (window.__franciumOverlayLoaded) return;
   window.__franciumOverlayLoaded = true;
 
@@ -268,7 +269,10 @@
       </div>`;
 
     document.documentElement.append(host);
-    const post = message => window.ipc?.postMessage(JSON.stringify(message));
+    const post = message => {
+      window.ipc?.postMessage(JSON.stringify(message));
+      window.ipc?.postMessage(JSON.stringify({ cmd:"ui-click", control:message.cmd }));
+    };
     const edge = root.getElementById("edge");
     const scrim = root.getElementById("scrim");
     const drawer = root.getElementById("drawer");

@@ -1,5 +1,9 @@
 (() => {
-  const post = message => window.ipc.postMessage(JSON.stringify(message));
+  window.ipc.postMessage(JSON.stringify({ cmd:"ui-toolbar-start" }));
+  const post = message => {
+    window.ipc.postMessage(JSON.stringify(message));
+    window.ipc.postMessage(JSON.stringify({ cmd:"ui-click", control:message.cmd }));
+  };
   const address = document.getElementById("address");
   const tabs = document.getElementById("tabs");
   const settingsButton = document.getElementById("settings");
@@ -155,9 +159,7 @@
     post({ cmd: "sidebar-toggle" });
   };
   moreButton.onclick = () => {
-    const open = moreMenu.hidden;
-    moreMenu.hidden = !open;
-    moreButton.setAttribute("aria-expanded", String(open));
+    post({ cmd:"more" });
   };
   moreMenu.addEventListener("click", event => {
     const button = event.target.closest("button[data-command]");
@@ -175,6 +177,10 @@
       moreButton.setAttribute("aria-expanded", "false");
     }
   });
+  window.updateMore = open => {
+    moreMenu.hidden = !open;
+    moreButton.setAttribute("aria-expanded", String(open));
+  };
   document.getElementById("downloads").onclick = () => {
     post({ cmd: "overlay-open" });
     post({ cmd: "downloads-open" });

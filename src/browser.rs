@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -152,6 +153,7 @@ pub struct Browser {
     compact_mode: bool,
     focus_mode: bool,
     sidebar_pinned: bool,
+    more_open: bool,
     panel_mode: String,
     context_tab: Option<u64>,
     tabs: Vec<Tab>,
@@ -163,6 +165,7 @@ pub struct Browser {
     bookmarks_file: PathBuf,
     history_file: PathBuf,
     zoom_file: PathBuf,
+    ui_log_file: PathBuf,
     settings: Settings,
     groups: GroupsState,
     bookmarks: Vec<Bookmark>,
@@ -232,6 +235,42 @@ struct Settings {
     vertical_tabs: bool,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+struct PanelCommandState {
+    overlay_open: bool,
+    panel_mode: String,
+    sidebar_pinned: bool,
+    more_open: bool,
+}
+
+fn panel_command_state(command: &str, current: PanelCommandState) -> Option<PanelCommandState> {
+    let mut state = current;
+    match command {
+        "settings" => {
+            state.overlay_open = true;
+            state.panel_mode = "settings".to_string();
+            state.sidebar_pinned = true;
+        }
+        "downloads-open" => {
+            state.overlay_open = true;
+            state.panel_mode = "downloads".to_string();
+            state.sidebar_pinned = true;
+        }
+        "sidebar-toggle" => {
+            state.sidebar_pinned = !state.sidebar_pinned;
+            state.overlay_open = state.sidebar_pinned;
+            state.panel_mode = if state.sidebar_pinned {
+                "sidebar".to_string()
+            } else {
+                String::new()
+            };
+        }
+        "more" => state.more_open = !state.more_open,
+        _ => return None,
+    }
+    Some(state)
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -259,6 +298,7 @@ impl Browser {
         let bookmarks_file = data_directory.join("bookmarks.json");
         let history_file = data_directory.join("history.json");
         let zoom_file = data_directory.join("zoom.json");
+        let ui_log_file = data_directory.join("ui.log");
         let downloads_file = data_directory.join("downloads.json");
         let settings = load_settings(&settings_file)?;
         let mut groups = load_groups(&groups_file)?;
@@ -307,6 +347,7 @@ impl Browser {
             compact_mode: false,
             focus_mode: false,
             sidebar_pinned: false,
+            more_open: false,
             panel_mode: String::new(),
             context_tab: None,
             tabs: Vec::new(),
@@ -318,6 +359,7 @@ impl Browser {
             bookmarks_file,
             history_file,
             zoom_file,
+            ui_log_file,
             settings,
             groups: groups.clone(),
             bookmarks,
@@ -377,6 +419,11 @@ impl Browser {
             .find(|tab| tab.workspace == browser.groups.active_workspace)
             .map(|tab| tab.id)
             .unwrap_or(browser.tabs[0].id);
+        if browser.settings.vertical_tabs {
+            browser.open_overlay(window)?;
+            browser.panel_mode = "sidebar".to_string();
+            browser.sidebar_pinned = true;
+        }
         if let Some((first, second)) = browser.groups.split_tabs
             && first < browser.tabs.len()
             && second < browser.tabs.len()
@@ -646,11 +693,22 @@ impl Browser {
     }
 
     fn open_settings(&mut self, window: &Window) -> Result<(), String> {
+        let state = panel_command_state("settings", self.current_panel_state())
+            .ok_or_else(|| "Cannot open settings.".to_string())?;
         self.open_overlay(window)?;
-        self.panel_mode = "settings".to_string();
-        self.sidebar_pinned = true;
+        self.panel_mode = state.panel_mode;
+        self.sidebar_pinned = state.sidebar_pinned;
         self.render()?;
         Ok(())
+    }
+
+    fn current_panel_state(&self) -> PanelCommandState {
+        PanelCommandState {
+            overlay_open: self.overlay_open,
+            panel_mode: self.panel_mode.clone(),
+            sidebar_pinned: self.sidebar_pinned,
+            more_open: self.more_open,
+        }
     }
 
     fn close_settings(&mut self, window: &Window) -> Result<(), String> {
@@ -661,13 +719,23 @@ impl Browser {
         Ok(())
     }
 
-    fn update_setting(&mut self, key: &Value, value: &Value) -> Result<(), String> {
+    fn update_setting(
+        &mut self,
+        key: &Value,
+        value: &Value,
+        window: &Window,
+    ) -> Result<(), String> {
         let key = key
             .as_str()
             .ok_or_else(|| "Setting name must be a string.".to_string())?;
         let settings = updated_settings(&self.settings, key, value)?;
         save_settings(&self.settings_file, &settings)?;
         self.settings = settings;
+        if self.settings.vertical_tabs {
+            self.open_overlay(window)?;
+            self.panel_mode = "sidebar".to_string();
+            self.sidebar_pinned = true;
+        }
         self.strict_https
             .store(self.settings.strict_https, Ordering::Relaxed);
 
@@ -749,6 +817,28 @@ impl Browser {
             self.close_settings(window)?;
         }
         match command {
+            "ui-start" => {
+                append_ui_log(&self.ui_log_file, "ui-start")?;
+            }
+            "ui-overlay-start" => {
+                append_ui_log(&self.ui_log_file, "ui-overlay-start")?;
+            }
+            "ui-toolbar-start" => {
+                append_ui_log(&self.ui_log_file, "ui-toolbar-start")?;
+            }
+            "ui-click" => {
+                let control = message["control"].as_str().unwrap_or_default();
+                append_ui_log(&self.ui_log_file, &format!("click:{control}"))?;
+            }
+            "ui-error" => {
+                let error = message["message"].as_str().unwrap_or_default();
+                let source = message["source"].as_str().unwrap_or_default();
+                let line = message["line"].as_u64().unwrap_or_default();
+                append_ui_log(
+                    &self.ui_log_file,
+                    &format!("error:{error} source={source} line={line}"),
+                )?;
+            }
             "new" => self.new_tab(window)?,
             "switch" => {
                 if let Some(id) = message["id"].as_u64() {
@@ -776,6 +866,11 @@ impl Browser {
             "settings-ready" | "browser-overlay-ready" => {}
             "overlay-open" => self.open_overlay(window)?,
             "overlay-close" => self.close_overlay(window)?,
+            "more" => {
+                let state = panel_command_state("more", self.current_panel_state())
+                    .ok_or_else(|| "Cannot toggle More menu.".to_string())?;
+                self.more_open = state.more_open;
+            }
             "find-open" => self.open_find(window)?,
             "find-close" => self.close_find(window)?,
             "find" => {
@@ -799,7 +894,7 @@ impl Browser {
                 self.create_tab(window, Some(url.to_string()))?;
                 self.active_id = self.tabs.last().map(|tab| tab.id).unwrap_or(self.active_id);
             }
-            "setting" => self.update_setting(&message["key"], &message["value"])?,
+            "setting" => self.update_setting(&message["key"], &message["value"], window)?,
             "undo-close" => self.undo_close(window)?,
             "print" => self
                 .active_webview()?
@@ -816,15 +911,15 @@ impl Browser {
                 }
             }
             "sidebar-toggle" | "sidebar-pin" => {
-                self.sidebar_pinned = !self.sidebar_pinned;
-                self.panel_mode = if self.sidebar_pinned {
-                    "sidebar".to_string()
+                let state = panel_command_state("sidebar-toggle", self.current_panel_state())
+                    .ok_or_else(|| "Cannot toggle sidebar.".to_string())?;
+                if state.overlay_open {
+                    self.open_overlay(window)?;
                 } else {
-                    String::new()
-                };
-                if !self.sidebar_pinned {
                     self.close_overlay(window)?;
                 }
+                self.sidebar_pinned = state.sidebar_pinned;
+                self.panel_mode = state.panel_mode;
             }
             "panel-close" => self.close_settings(window)?,
             "library-open" => {
@@ -833,9 +928,11 @@ impl Browser {
                 self.sidebar_pinned = true;
             }
             "downloads-open" => {
+                let state = panel_command_state("downloads-open", self.current_panel_state())
+                    .ok_or_else(|| "Cannot open downloads.".to_string())?;
                 self.open_overlay(window)?;
-                self.panel_mode = "downloads".to_string();
-                self.sidebar_pinned = true;
+                self.panel_mode = state.panel_mode;
+                self.sidebar_pinned = state.sidebar_pinned;
             }
             "downloads-clear" => {
                 self.downloads.clear();
@@ -1456,6 +1553,13 @@ impl Browser {
         });
         let script = format!("window.updateState({});", state);
         self.shell.evaluate_script(&script).map_err(display_error)?;
+        let more_script = format!(
+            "if(window.updateMore)window.updateMore({});",
+            self.more_open
+        );
+        self.shell
+            .evaluate_script(&more_script)
+            .map_err(display_error)?;
         let overlay = self.overlay_state_value(self.active_id);
         let overlay_script =
             format!("if(window.__franciumSetPanelState)window.__franciumSetPanelState({overlay});");
@@ -1582,6 +1686,7 @@ impl Browser {
             "window_width": self.shell_width.max(1.0),
             "split": split.unwrap_or(Value::Null),
             "settings": settings_ui_value(&self.settings),
+            "more_open": self.more_open,
             "current_url": active.map(|tab| tab.url.as_str()).unwrap_or(""),
             "current_title": active.map(|tab| tab.title.as_str()).unwrap_or(""),
             "bookmarks": bookmarks,
@@ -2478,6 +2583,15 @@ fn save_json_file(path: &Path, value: &Value) -> Result<(), String> {
     fs::write(path, content).map_err(|error| format!("Cannot save {}: {error}", path.display()))
 }
 
+fn append_ui_log(path: &Path, message: &str) -> Result<(), String> {
+    let mut file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .map_err(|error| format!("Cannot open {}: {error}", path.display()))?;
+    writeln!(file, "{message}").map_err(|error| format!("Cannot write {}: {error}", path.display()))
+}
+
 fn validate_name(input: &str, kind: &str) -> Result<String, String> {
     let name = input.trim();
     if name.is_empty() || name.chars().count() > 48 || name.chars().any(char::is_control) {
@@ -2794,6 +2908,29 @@ mod tests {
         let loaded = load_settings(&path).unwrap();
         fs::remove_file(path).unwrap();
         assert!(loaded.vertical_tabs);
+    }
+
+    #[test]
+    fn panel_commands_open_the_expected_toolbar_state() {
+        let initial = PanelCommandState {
+            overlay_open: false,
+            panel_mode: String::new(),
+            sidebar_pinned: false,
+            more_open: false,
+        };
+        let settings = panel_command_state("settings", initial.clone()).unwrap();
+        assert!(settings.overlay_open);
+        assert_eq!(settings.panel_mode, "settings");
+        let downloads = panel_command_state("downloads-open", initial.clone()).unwrap();
+        assert!(downloads.overlay_open);
+        assert_eq!(downloads.panel_mode, "downloads");
+        let sidebar = panel_command_state("sidebar-toggle", initial.clone()).unwrap();
+        assert!(sidebar.overlay_open);
+        assert_eq!(sidebar.panel_mode, "sidebar");
+        assert!(sidebar.sidebar_pinned);
+        let more = panel_command_state("more", initial).unwrap();
+        assert!(more.more_open);
+        assert!(!more.overlay_open);
     }
 
     #[test]

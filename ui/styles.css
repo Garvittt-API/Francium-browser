@@ -96,7 +96,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--francium-ac
 .tab-action svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.5;
   stroke-linecap:round; stroke-linejoin:round; }
 #nav { height: 40px; display: flex; align-items: center; gap: 3px; padding: 4px 7px; }
-.navbtn { width: 32px; height: 32px; border: 0; border-radius: 16px; background: transparent; font-size: 17px; }
+.navbtn { width: 32px; height: 32px; border: 0; border-radius: 8px; background: transparent; font-size: 17px; }
 .navbtn:hover { background: var(--hover); }
 .navbtn:disabled { opacity:.38; cursor:default; }
 .navbtn:disabled:hover { background:transparent; }
@@ -109,7 +109,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--francium-ac
 #address:focus { border-color: var(--francium-accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--francium-accent) 25%, transparent); }
 .devtools { width: 38px; font-size: 11px; }
 .shield { width: auto; min-width: 32px; display: inline-flex; align-items: center; justify-content: center;
-  gap: 4px; padding: 0 5px; border-radius: 16px; font-size: 13px; transition: background 120ms ease; }
+  gap: 4px; padding: 0 5px; border-radius: 8px; font-size: 13px; transition: background 120ms ease; }
 .shield svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.5;
   stroke-linecap: round; stroke-linejoin: round; }
 .shield small { min-width: 14px; padding: 2px 4px; border-radius: 999px;
@@ -122,8 +122,10 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--francium-ac
   padding:7px; border:1px solid var(--card-border); border-radius:12px;
   background:var(--card-bg); color:var(--card-text); box-shadow:var(--card-shadow); }
 #more-menu[hidden] { display:none; }
-#more-menu button { height:34px; padding:0 10px; border:0; border-radius:7px;
-  background:transparent; text-align:left; }
+#more-menu button { height:34px; display:flex; align-items:center; gap:9px; padding:0 10px;
+  border:0; border-radius:7px; background:transparent; text-align:left; }
+#more-menu button svg { width:16px; height:16px; flex:0 0 16px; fill:none; stroke:currentColor;
+  stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
 #more-menu button:hover { background:var(--hover); }
 #shield-popover { position: fixed; z-index: 20; top: 3px; right: 5px; width: 260px; height: 66px;
   display: grid; grid-template-rows: 13px 20px 14px; gap: 3px; padding: 6px 9px;
