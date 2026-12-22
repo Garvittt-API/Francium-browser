@@ -12,7 +12,7 @@ use tao::event_loop::EventLoopProxy;
 use tao::window::{Theme, Window};
 use url::Url;
 use wry::{
-    PageLoadEvent, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows,
+    PageLoadEvent, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows,
 };
 
 use crate::downloads::{self, DownloadEntry};
@@ -796,9 +796,7 @@ impl Browser {
             };
             let hwnd = window_chrome::handle_of(webview);
             let bounds = match split {
-                Some(split) if split.first == tab.id => {
-                    tab.bounds.split_bounds(split.ratio, true)
-                }
+                Some(split) if split.first == tab.id => tab.bounds.split_bounds(split.ratio, true),
                 Some(split) if split.second == tab.id => {
                     tab.bounds.split_bounds(split.ratio, false)
                 }
@@ -831,9 +829,8 @@ impl Browser {
             .into_iter()
             .filter_map(|id| self.tabs.iter().find(|tab| tab.id == id))
             .map(|tab| {
-                let (x, y, width, height) = self
-                    .target_bounds(tab.id, tab.bounds)
-                    .physical(self.scale);
+                let (x, y, width, height) =
+                    self.target_bounds(tab.id, tab.bounds).physical(self.scale);
                 window_chrome::Rect {
                     left: x,
                     top: y,
