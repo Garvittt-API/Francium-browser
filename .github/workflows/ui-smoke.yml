@@ -41,6 +41,9 @@ jobs:
         shell: pwsh
         run: |
           try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { Write-Host $_ }
+          $theme = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
+          New-Item $theme -Force | Out-Null
+          Set-ItemProperty $theme AppsUseLightTheme 0 -Type DWord
           cargo build --release --features smoke-test --target-dir target\smoke
           if ($LASTEXITCODE) { exit 1 }
           ./scripts/ui-smoke.ps1 -Shots "$env:RUNNER_TEMP\shots"
