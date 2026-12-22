@@ -7,6 +7,7 @@ fn main() {
     println!("cargo:rerun-if-changed=ui/styles.css");
     println!("cargo:rerun-if-changed=ui/toolbar.js");
     println!("cargo:rerun-if-changed=ui/newtab.html");
+    println!("cargo:rerun-if-changed=ui/browser-overlay.js");
 
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;

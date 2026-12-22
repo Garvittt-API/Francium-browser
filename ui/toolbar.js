@@ -82,7 +82,12 @@
     tipTarget = target;
     tipTimer = setTimeout(() => placeTip(target), 300);
   });
-  document.addEventListener("pointerdown", hideTip, true);
+  // After a press, stay quiet until the pointer reaches a different control;
+  // otherwise the tip comes back on top of the menu that the click opened.
+  document.addEventListener("pointerdown", event => {
+    hideTip();
+    tipTarget = event.target.closest?.("[data-tip]") || null;
+  }, true);
   document.documentElement.addEventListener("pointerleave", hideTip);
 
   // ---- Tab strip ----------------------------------------------------------

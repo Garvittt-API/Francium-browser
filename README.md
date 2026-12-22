@@ -104,7 +104,8 @@ Most modern browsers are powerful, massive, and full of background services. Fra
   clear, remove, and open-folder actions.
 
 ### UI & Theme
-- Minimal compact toolbar (`72px` fixed height)
+- Three layouts: top bar (`72px`), docked vertical sidebar, or slim `48px` rail
+- Optional Glass UI (translucent toolbar and panels)
 - Automatic Windows light/dark theme support
 - Flicker-free tab switching and toolbar-hosted overlays
 - Custom Francium orange/navy folded-F logo and Windows executable icon
@@ -247,15 +248,16 @@ Francium is intentionally minimal and uses WebView2 rather than a patched Chromi
 
 ## Verification
 
-Current test and packaging baseline:
+- `cargo fmt --check`, `cargo test` and `node --check` on the UI scripts
+- `.\build.ps1`
+- UI smoke test with real mouse and keyboard input. It uses a temporary
+  `LOCALAPPDATA` and a separate build, because normal builds never open a
+  DevTools port:
 
-- `cargo fmt --check` — passed
-- `cargo test` — **24/24 passed**
-- `.\build.ps1` — passed
-- `.\scripts\build-installer.ps1` — passed
-- `.\scripts\package.ps1` — passed (reproducible SHA-256 across repeated runs)
-- Isolated runtime smoke test — window opens titled **Francium**, `WM_CLOSE` exits within 10s, `session.json` and `settings.json` saved
-- Silent installer test — install, launch, smoke, and silent uninstall passed
+```powershell
+cargo build --release --features smoke-test --target-dir target\smoke
+.\scripts\ui-smoke.ps1
+```
 
 ---
 
