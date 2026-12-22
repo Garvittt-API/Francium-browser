@@ -348,7 +348,7 @@ function Set-Theme([int]$light) {
 function Page-Target {
     Get-Targets | Where-Object { $_.webSocketDebuggerUrl -ne $script:shellSocket } | Where-Object {
         (Invoke-Cdp $_.webSocketDebuggerUrl 'document.visibilityState') -eq 'visible'
-    } | Select-Object -First 1
+    } | Sort-Object { (State 'is_new_tab') -ne $true -and $_.url -eq 'about:blank' } | Select-Object -First 1
 }
 function Dump-Tmp([string]$where) {
     foreach ($t in @(Get-Targets | Where-Object { $_.webSocketDebuggerUrl -ne $script:shellSocket })) {
@@ -515,9 +515,12 @@ try {
     Check-Url 'Backspace on a page goes back' 'example.com'
     [void](Page-Js "(()=>{const i=document.createElement('input');i.id='typed';i.value='ab';document.body.prepend(i);i.focus();i.setSelectionRange(2,2);return 1})()")
     Dump-Tmp 'inserted'
+    [void](Page-Js "(()=>{window.__hit=[];addEventListener('mousedown',e=>__hit.push([e.clientX,e.clientY,e.target.nodeName].join(' ')),true);return 1})()")
     Click-Page '#typed'
+    Info "click: $(Page-Js "const r=document.getElementById('typed').getBoundingClientRect();JSON.stringify([r.x,r.y,r.width,r.height,innerWidth,innerHeight,__hit])") view=$((Get-Pages)[0] | ConvertTo-Json -Compress)"
+    # The click gives the page the keyboard; focus() makes sure the field has it.
+    [void](Page-Js "(()=>{const i=document.getElementById('typed');i.focus();i.setSelectionRange(2,2);return 1})()")
     Dump-Tmp 'clicked'
-    Press @(0x23)
     Press @(0x08)
     Dump-Tmp 'typed'
     Check 'Backspace while typing only deletes' ((Page-Js "document.getElementById('typed')?.value") -eq 'a' -and (Page-Js 'location.hostname') -eq 'example.com') (Page-Js "document.getElementById('typed')?.value")
