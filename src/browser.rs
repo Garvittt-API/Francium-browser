@@ -632,6 +632,15 @@ impl Browser {
                                 let _ = webview.zoom(zoom);
                             }
                         }
+                        // Two pages with the same title raise no title event.
+                        if tab.title == "Loading..."
+                            && let Some(webview) = &tab.webview
+                        {
+                            let title = native::document_title(webview);
+                            if !title.is_empty() {
+                                tab.title = title;
+                            }
+                        }
                         update_ui = id == self.active_id;
                     }
                     if let Some(tab) = self.tabs.iter().find(|tab| tab.id == id)

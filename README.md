@@ -13,7 +13,7 @@
 [![Rust](https://img.shields.io/badge/built%20with-Rust-000000?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Engine](https://img.shields.io/badge/engine-WebView2-4F8CFF?style=flat-square)](https://learn.microsoft.com/microsoft-edge/webview2/)
 [![Telemetry](https://img.shields.io/badge/telemetry-zero-2ea44f?style=flat-square)](#privacy--features)
-[![Tests](https://img.shields.io/badge/tests-24%20passing-2ea44f?style=flat-square)](#verification)
+[![Tests](https://img.shields.io/badge/tests-38%20passing-2ea44f?style=flat-square)](#verification)
 
 [**Download Installer**](https://github.com/Garvittt-API/Francium-browser/releases/latest) · [**Portable Zip**](https://github.com/Garvittt-API/Francium-browser/releases/latest) · [**Build from Source**](#build-from-source) · [**Privacy & Settings**](#privacy--features)
 
@@ -84,6 +84,8 @@ Most modern browsers are powerful, massive, and full of background services. Fra
 - **Best-effort ad & tracker blocking** — Intercepts common tracker/ad requests and hides standard ad containers via injected JS/CSS (local rules, toggleable)
 - **Cookie-banner hiding** — Hides common consent/cookie banners automatically
 - **Fingerprint noise** — Subtle deterministic noise on Canvas, Audio, `hardwareConcurrency`, and `deviceMemory` (does not spoof User-Agent or timezone)
+- **Per-site exceptions** — "Disable blocking on this site" in the shield popover;
+  excepted sites are listed, and can be removed, in Settings
 - **Local shield stats** — Toolbar shield icon displays blocked trackers, ads, and banners for the current session
 - **Zero telemetry** — No analytics, no pings, no background network requests
 
@@ -100,8 +102,9 @@ Most modern browsers are powerful, massive, and full of background services. Fra
 - **Bookmarks** — Save current page locally with tags; searchable panel
 - **Local history** — Capped local history with instant client-side search (never uploaded)
 - **Settings gear** — Toggle all privacy and performance options directly from the toolbar
-- **Downloads panel** — Local metadata for recent downloads with empty-state,
-  clear, remove, and open-folder actions.
+- **Downloads** — Saved to `%USERPROFILE%\Downloads` (name conflicts become
+  `name (1).ext`), with progress, cancel, show-in-folder and remove. Programs and
+  scripts ask **Keep / Discard** first.
 
 ### UI & Theme
 - Three layouts: top bar (`72px`), docked vertical sidebar, or slim `52px` rail with a floating
@@ -112,6 +115,19 @@ Most modern browsers are powerful, massive, and full of background services. Fra
 - Custom Francium orange/navy folded-F logo and Windows executable icon
 - Compact rounded-square toolbar controls, custom CSS tooltips, and a
   labeled More menu.
+
+### Feature status
+
+| Feature | Status | Details |
+|---|---|---|
+| Ad, tracker and cookie-banner blocking | Works, best effort | JS/DOM rules, not a network filter |
+| Per-site shield exceptions | Works | Stored in `exceptions.json`; reload the page to apply fully |
+| Downloads | Works | No pause or resume; no malware or reputation scan |
+| Warning for programs and scripts | Works | `.exe .msi .bat .cmd .com .scr .ps1 .vbs .js .jar .reg`; Esc discards |
+| Camera, microphone, location, clipboard read | Works | WebView2 native prompts; no custom handling |
+| Notifications | Partly verified | Francium asks (Allow once / on this site / Block); the permission is granted, but that a toast appears on screen is not verified |
+| PDF files | Works | Open in the built-in viewer, which has Save and Print |
+| Error page | Works for connection errors | Unknown host, refused, unreachable, timeout, offline; certificate and HTTP errors use the engine's pages |
 
 ---
 
@@ -127,6 +143,8 @@ All privacy features are **local**. There is no telemetry, no background network
 | `tab_hibernate_minutes` | `15` | Background tabs idle longer than this are hibernated (reloads URL on wake). Options: `5` / `15` / `30` / never. |
 | `strict_https` | `false` | When `true`, blocks `http://` navigation with a local block page instead of loading. |
 | `vertical_tabs` | `false` | When `true`, the horizontal tab strip is hidden and the vertical tabs/workspaces sidebar is the primary tab UI. |
+| `layout_mode` | `"topbar"` | `topbar`, `sidebar` or `rail`. |
+| `glass_ui` | `false` | Translucent toolbar and panels. |
 
 > Changing a setting takes effect on the next page load; the JSON file is written automatically.
 
@@ -211,6 +229,10 @@ Francium uses a small, transparent architecture designed for low overhead:
   - `%LOCALAPPDATA%\Francium\bookmarks.json`
   - `%LOCALAPPDATA%\Francium\history.json`
   - `%LOCALAPPDATA%\Francium\groups.json`
+  - `%LOCALAPPDATA%\Francium\zoom.json`
+  - `%LOCALAPPDATA%\Francium\downloads.json` — the last 50 downloads
+  - `%LOCALAPPDATA%\Francium\exceptions.json` — sites with blocking turned off
+  - `%LOCALAPPDATA%\Francium\permissions.json` — saved notification answers
   - `%LOCALAPPDATA%\Francium\ui.log` — local UI/IPC diagnostics
 - **Content injection:** Reader mode extraction and privacy/fingerprint initialisation scripts only; browser chrome is never injected into untrusted pages.
 
@@ -244,6 +266,16 @@ Francium is intentionally minimal and uses WebView2 rather than a patched Chromi
 - **Hibernation state** — Hibernated tabs reload their URL on wake; page state and in-page history are lost.
 - **No password manager, no sync** — Francium is local-only.
 - **Unsigned installer** — Windows SmartScreen warning may appear until code signing is added.
+- **No SmartScreen or malware check on downloads** — SmartScreen is switched off in the
+  WebView2 configuration Francium uses. The Keep / Discard question looks only at the
+  file extension, so an archive or document can still carry something harmful.
+- **Downloads** — No pause or resume. Quitting interrupts running downloads. Closing a
+  tab keeps its page hidden until that tab's downloads finish.
+- **Permissions** — Camera, microphone, location and clipboard use WebView2's own prompts.
+  Only notifications are asked by Francium; there is no screen to change a saved answer
+  yet (edit or delete `permissions.json`).
+- **Shield exceptions** — They cover ad, tracker and cookie-banner blocking. Fingerprint
+  noise stays on.
 
 ---
 

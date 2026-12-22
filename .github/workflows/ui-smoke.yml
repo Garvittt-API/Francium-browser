@@ -27,6 +27,13 @@ jobs:
           "test=$LASTEXITCODE" | Out-File out\status.txt -Append
           cargo build --release --features smoke-test --target-dir target\smoke *>&1 | Out-File out\build.log
           "build=$LASTEXITCODE" | Out-File out\status.txt -Append
+      - name: build.ps1 and node
+        shell: powershell
+        run: |
+          .\build.ps1 *>&1 | Out-File out\buildps1.log
+          "buildps1=$LASTEXITCODE exe=$(Test-Path .\Francium.exe)" | Out-File out\status.txt -Append -Encoding unicode
+          $bad = 0; Get-ChildItem ui\*.js | ForEach-Object { node --check $_.FullName; if ($LASTEXITCODE) { $bad++ } }
+          "nodecheck_failures=$bad" | Out-File out\status.txt -Append -Encoding unicode
       - name: run
         shell: pwsh
         run: |

@@ -437,6 +437,7 @@ try {
     $before = [int](State 'privacy.trackers')
     Send-Tracker
     Check 'another origin is still blocked and counted' ([int](State 'privacy.trackers') -eq $before + 1) "$before -> $(State 'privacy.trackers')"
+    Check 'a page with the same title as the last one does not stay Loading' (Wait-Until { (Js "document.querySelector('.tab.active .tab-title').textContent") -eq 'Example Domain' })
     Check 'shield is not paused on the other origin' (-not (Js "document.getElementById('shield').classList.contains('site-paused')"))
     Click '#settings'
     Check 'settings lists the exception' ((Js "document.querySelector('.exception .row-title')?.textContent") -eq 'https://example.com')
