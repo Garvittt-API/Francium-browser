@@ -20,7 +20,6 @@ use wry::{WebView, WebViewExtWindows};
 /// Width of the resize zone along each edge, in logical pixels.
 pub const RESIZE_BORDER: f64 = 6.0;
 
-
 const WM_GETMINMAXINFO: u32 = 0x0024;
 const WM_ERASEBKGND: u32 = 0x0014;
 const WM_NCCALCSIZE: u32 = 0x0083;
