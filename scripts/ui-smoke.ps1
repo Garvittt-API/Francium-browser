@@ -59,12 +59,16 @@ function Check([string]$name, [bool]$ok, [string]$detail = '') {
     if (-not $ok) { $script:failures++ }
     $results.Add($line)
     Write-Host $line
+    # Written as it happens, so a run that is stopped still shows how far it got.
+    if (Test-Path $Shots) { Add-Content (Join-Path $Shots 'progress.txt') $line }
 }
 
 # ---- DevTools protocol (locating and reading only) -------------------------
 function Invoke-Cdp([string]$url, [string]$expression) {
     $socket = New-Object System.Net.WebSockets.ClientWebSocket
-    $token = [Threading.CancellationToken]::None
+    # A page that never answers must fail the check, not hang the run.
+    $deadline = New-Object Threading.CancellationTokenSource 10000
+    $token = $deadline.Token
     try {
         $socket.ConnectAsync([Uri]$url, $token).GetAwaiter().GetResult() | Out-Null
         $request = @{ id = 1; method = 'Runtime.evaluate'; params = @{ expression = $expression; returnByValue = $true } } | ConvertTo-Json -Depth 5 -Compress
@@ -80,7 +84,7 @@ function Invoke-Cdp([string]$url, [string]$expression) {
         $reply = [Text.Encoding]::UTF8.GetString($stream.ToArray()) | ConvertFrom-Json
         return $reply.result.result.value
     }
-    finally { $socket.Dispose() }
+    finally { $socket.Dispose(); $deadline.Dispose() }
 }
 function Get-Targets { @((Invoke-WebRequest "http://127.0.0.1:$Port/json" -UseBasicParsing).Content | ConvertFrom-Json | ForEach-Object { $_ } | Where-Object { $_.type -eq 'page' }) }
 function Js([string]$expression) { Invoke-Cdp $script:shellSocket $expression }

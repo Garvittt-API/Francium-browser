@@ -31,6 +31,7 @@ jobs:
       - name: Smoke-test build
         run: cargo build --release --features smoke-test --target-dir target\smoke
       - name: UI smoke test
+        timeout-minutes: 15
         shell: powershell
         run: |
           # The default runner screen is narrower than the browser window.
@@ -40,8 +41,9 @@ jobs:
         if: always()
         shell: bash
         run: |
-          test -f shots/results.txt && python scripts/ci-emit-tmp.py notice smoke shots/results.txt
-          python -c "print('::warning title=probe::' + 'x' * 20000)"
+          test -f shots/progress.txt && python scripts/ci-emit-tmp.py notice smoke shots/progress.txt
+          test -f shots/results.txt && python scripts/ci-emit-tmp.py warning results shots/results.txt
+          true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
