@@ -240,7 +240,8 @@ fn webview_builder(context: &mut WebContext) -> WebViewBuilder<'_> {
         // The first two switches are wry's defaults, which this call would otherwise replace.
         Ok(port) => builder.with_additional_browser_args(format!(
             "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
-             --autoplay-policy=no-user-gesture-required --remote-debugging-port={port}"
+             --autoplay-policy=no-user-gesture-required --use-fake-device-for-media-stream \
+             --remote-debugging-port={port}"
         )),
         Err(_) => builder,
     };
