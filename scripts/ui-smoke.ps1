@@ -350,13 +350,6 @@ function Page-Target {
         (Invoke-Cdp $_.webSocketDebuggerUrl 'document.visibilityState') -eq 'visible'
     } | Sort-Object { (State 'is_new_tab') -ne $true -and $_.url -eq 'about:blank' } | Select-Object -First 1
 }
-function Dump-Tmp([string]$where) {
-    foreach ($t in @(Get-Targets | Where-Object { $_.webSocketDebuggerUrl -ne $script:shellSocket })) {
-        $v = Invoke-Cdp $t.webSocketDebuggerUrl "[document.visibilityState,location.href,history.length,document.hasFocus(),document.activeElement?.nodeName+'#'+document.activeElement?.id,document.getElementById('typed')?.value].join(' ')"
-        $short = "$v"; if ($short.Length -gt 130) { $short = $short.Substring(0, 130) }
-        Add-Content (Join-Path $Shots 'progress.txt') "DUMP $where $($t.id.Substring(0,4)) $($t.type) $short"
-    }
-}
 function Page-Js([string]$expression) {
     $target = Page-Target
     if ($target) { Invoke-Cdp $target.webSocketDebuggerUrl $expression }
@@ -514,15 +507,11 @@ try {
     Press @(0x08)
     Check-Url 'Backspace on a page goes back' 'example.com'
     [void](Page-Js "(()=>{const i=document.createElement('input');i.id='typed';i.value='ab';document.body.prepend(i);i.focus();i.setSelectionRange(2,2);return 1})()")
-    Dump-Tmp 'inserted'
-    [void](Page-Js "(()=>{window.__hit=[];addEventListener('mousedown',e=>__hit.push([e.clientX,e.clientY,e.target.nodeName].join(' ')),true);return 1})()")
     Click-Page '#typed'
-    Info "click: $(Page-Js "const r=document.getElementById('typed').getBoundingClientRect();JSON.stringify([r.x,r.y,r.width,r.height,innerWidth,innerHeight,__hit])") view=$((Get-Pages)[0] | ConvertTo-Json -Compress)"
-    # The click gives the page the keyboard; focus() makes sure the field has it.
+    # The click gives the page the keyboard. The page draws over the field, so
+    # focus() puts the caret in it.
     [void](Page-Js "(()=>{const i=document.getElementById('typed');i.focus();i.setSelectionRange(2,2);return 1})()")
-    Dump-Tmp 'clicked'
     Press @(0x08)
-    Dump-Tmp 'typed'
     Check 'Backspace while typing only deletes' ((Page-Js "document.getElementById('typed')?.value") -eq 'a' -and (Page-Js 'location.hostname') -eq 'example.com') (Page-Js "document.getElementById('typed')?.value")
     Click '#rail-forward'
     Check-Url 'forward again' 'example.org'
@@ -551,6 +540,8 @@ try {
     [void](Wait-Until { -not [Native]::IsZoomed($window) })
     [void][Native]::MoveWindow($window, 100, 60, 1200, 800, $true)
     Start-Sleep -Seconds 1
+
+    Go 'https://example.com' 'example.com'
 
     # 3. Floating omnibox.
     Click-Page 'body'
@@ -789,7 +780,6 @@ try {
     # 11. F12 Eruda and More > Developer tools.
     Click-Page 'body'
     Press @(0x7B)
-    Dump-Tmp 'f12'
     Check 'F12 from the page opens Eruda' (Wait-Until { (Page-Js "typeof window.eruda==='object' && !!document.getElementById('eruda')") -eq $true })
     Shot '22-eruda'
     Press @(0x7B)
