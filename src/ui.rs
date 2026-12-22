@@ -93,12 +93,35 @@ const OVERLAY_SCRIPT: &str = include_str!("../ui/browser-overlay.js");
 const READER_SCRIPT: &str = include_str!("../ui/reader.js");
 const NAVIGATION_SCRIPT: &str = include_str!("../ui/navigation.js");
 const NEWTAB_LOGO_DATA_URI: &str = include_str!("../ui/logo-data-uri.txt");
+const LOGO_MARK: &[u8] = include_bytes!("../ui/logo-mark.png");
+const LOGO_MARK_DARK: &[u8] = include_bytes!("../ui/logo-mark-dark.png");
 
 pub fn toolbar_html() -> String {
     TOOLBAR_TEMPLATE
         .replace("/* __FRANCIUM_CSS__ */", TOOLBAR_STYLES)
         .replace("/* __FRANCIUM_TOOLBAR_JS__ */", TOOLBAR_SCRIPT)
         .replace("/* __FRANCIUM_OVERLAY_JS__ */", OVERLAY_SCRIPT)
+        .replace("__FRANCIUM_LOGO_MARK__", &png_data_uri(LOGO_MARK))
+        .replace("__FRANCIUM_LOGO_MARK_DARK__", &png_data_uri(LOGO_MARK_DARK))
+}
+
+/// The shell is loaded from a string, so it cannot refer to files.
+fn png_data_uri(bytes: &[u8]) -> String {
+    const DIGITS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut uri = String::from("data:image/png;base64,");
+    for chunk in bytes.chunks(3) {
+        let mut group = [0_u8; 4];
+        group[1..=chunk.len()].copy_from_slice(chunk);
+        let value = u32::from_be_bytes(group);
+        for index in 0..4 {
+            uri.push(if index <= chunk.len() {
+                char::from(DIGITS[(value >> (18 - 6 * index)) as usize & 63])
+            } else {
+                '='
+            });
+        }
+    }
+    uri
 }
 
 pub fn newtab_html() -> String {
@@ -201,6 +224,17 @@ mod tests {
         assert!(html.contains("closeFranciumOverlay"));
         assert!(!html.contains(" title=\""));
         assert!(!newtab_html().contains(" title=\""));
+    }
+
+    #[test]
+    fn the_rail_embeds_both_logo_marks() {
+        let prefix = "data:image/png;base64,";
+        assert_eq!(png_data_uri(b"Man"), format!("{prefix}TWFu"));
+        assert_eq!(png_data_uri(b"Ma"), format!("{prefix}TWE="));
+        assert_eq!(png_data_uri(b"M"), format!("{prefix}TQ=="));
+        let html = toolbar_html();
+        assert!(html.contains(&png_data_uri(LOGO_MARK)));
+        assert!(html.contains(&png_data_uri(LOGO_MARK_DARK)));
     }
 
     #[test]

@@ -410,6 +410,8 @@ try {
     Check 'the window has no title bar or native border' ($outer.Right - $outer.Left -eq $width -and $outer.Bottom - $outer.Top -eq $height) "window=$($outer.Right - $outer.Left)x$($outer.Bottom - $outer.Top) client=${width}x$height"
     Check 'the region is the rail plus the top strip' (Test-Union)
     Check 'no page pixel is under the strip or the shell' (Test-Unobstructed)
+    $mark = Js "(()=>{const i=document.querySelector('#rail-logo img');return [i.complete,i.naturalWidth,i.getBoundingClientRect().width,i.currentSrc.startsWith('data:image/png;base64,'),!!document.querySelector('#rail-settings use[href=\'#i-gear\']'),!document.querySelector('.orb')].join()})()"
+    Check 'the rail shows the logo mark and a settings gear' ($mark -eq 'true,84,28,true,true,true') $mark
     $strip = Pixel 400 20
     Check 'the top strip is opaque #08090b' ((Hex $strip) -eq '#08090b') (Hex $strip)
     Info "normal region $(Region-Rects) client=${width}x$height dpi=$([Native]::GetDpiForWindow($window))"
@@ -541,6 +543,8 @@ try {
     [void][Native]::MoveWindow($window, 100, 60, 1200, 800, $true)
     Start-Sleep -Seconds 1
 
+    Click '#rail-logo'
+    Check 'the logo button opens the new tab page' (Wait-Until { (State 'is_new_tab') -eq $true } 10000)
     Go 'https://example.com' 'example.com'
 
     # 3. Floating omnibox.
