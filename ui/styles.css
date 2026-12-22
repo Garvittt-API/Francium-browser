@@ -106,7 +106,8 @@ hr { height: 1px; margin: 5px 6px; border: 0; background: var(--line); }
 .rail-btn .icon { width: 19px; height: 19px; flex-basis: 19px; opacity: .72; }
 .rail-btn:hover:not(:disabled) { background: var(--hover); color: var(--icon-hover); }
 .rail-btn:hover .icon { opacity: 1; }
-.rail-btn.current { border-radius: 50%; background: var(--on-bg); color: var(--on-fg); }
+/* The active button keeps its circle under the pointer. */
+.rail-btn.current, .rail-btn.current:hover:not(:disabled) { border-radius: 50%; background: var(--on-bg); color: var(--on-fg); }
 .rail-btn.current .icon { opacity: 1; }
 .rail-btn small {
   position: absolute; top: -1px; right: -3px; min-width: 15px; height: 14px; padding: 0 4px;
