@@ -11,9 +11,7 @@ use serde_json::{Value, json};
 use tao::event_loop::EventLoopProxy;
 use tao::window::{Theme, Window};
 use url::Url;
-use wry::{
-    PageLoadEvent, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows,
-};
+use wry::{PageLoadEvent, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows};
 
 use crate::downloads::{self, DownloadEntry};
 use crate::native::{self, PermissionRequests, ScriptId, Transfers};
