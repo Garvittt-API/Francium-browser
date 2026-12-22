@@ -16,6 +16,9 @@ smoke-test = []
 serde_json = "1.0.157"
 tao = "0.38.0"
 url = "2.5.9"
+# Both are already part of wry's own dependency tree.
+webview2-com = "0.39"
+windows-core = "0.62"
 wry = { version = "0.58.2", features = ["devtools"] }
 
 [build-dependencies]

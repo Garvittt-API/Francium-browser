@@ -388,6 +388,25 @@ body[class*="layout"] #context-menu { position: fixed; }
 .metrics .icon { color: var(--tint); }
 .metrics strong { font-size: 19px; font-weight: 650; font-variant-numeric: tabular-nums; }
 .metrics span { color: var(--muted); font-size: 10.5px; }
+.site-row { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; padding: 9px 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--input); }
+.site-row .setting-copy { flex: 1; }
+.site-label { font-size: 12px; font-weight: 550; }
+.site-row .setting-help { font-size: 10.5px; overflow-wrap: anywhere; }
+.switch:disabled { opacity: .45; }
+#shield.site-paused, #rail-shield.site-paused { position: relative; }
+#shield.site-paused::after, #rail-shield.site-paused::after {
+  content: ""; position: absolute; right: 4px; bottom: 4px; width: 7px; height: 7px; border-radius: 50%;
+  background: var(--amber); box-shadow: 0 0 0 1.5px var(--panel);
+}
+.settings-group h4 { margin: 10px 0 5px 2px; color: var(--muted); font-size: 11.5px; font-weight: 600; }
+.exception-list p { margin: 0 0 0 2px; }
+.exception { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 36px; }
+.exception .row-title { font-size: 12.5px; }
+.download progress { width: 100%; height: 4px; border: 0; border-radius: 4px; overflow: hidden; accent-color: var(--francium-accent); }
+.card-prompt { align-self: start; width: min(420px, 100%); margin-top: 8vh; }
+.prompt-subject { margin: 0 0 6px; font-size: 13.5px; font-weight: 600; overflow-wrap: anywhere; }
+.card-prompt .card-body { padding-bottom: 14px; }
+.prompt-actions { justify-content: flex-end; gap: 8px; }
 #shield-popover footer { display: flex; align-items: center; justify-content: space-between; color: var(--muted); font-size: 10.5px; }
 
 #more-menu, .context-menu { width: 234px; display: flex; flex-direction: column; padding: 6px; }
