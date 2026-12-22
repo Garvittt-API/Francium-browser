@@ -4,9 +4,10 @@
   // `emit` is for keyboard and programmatic messages; `send` also records the click.
   const emit = (cmd, extra) => raw({ cmd, ...extra });
   const send = (cmd, extra) => {
-    emit(cmd, extra);
     const detail = cmd === "set-setting" ? `:${extra.key}=${extra.value}` : "";
+    // Logged first: closing the window ends the process.
     raw({ cmd: "ui-log", message: `click:${cmd}${detail}` });
+    emit(cmd, extra);
   };
   const el = (tag, className, text) => {
     const node = document.createElement(tag);
@@ -33,13 +34,10 @@
     return image;
   };
 
-  const address = $("address");
-  const tabStrip = $("tabs");
   const findbar = $("findbar");
   const findInput = $("find-input");
   const tooltip = $("tooltip");
   const notice = $("notice");
-  const tabNodes = new Map();
   let state = null;
   let zoomTimer = 0;
   let noticeTimer = 0;
@@ -49,7 +47,7 @@
   const francium = window.francium = {
     emit, send, el, icon, favicon,
     state: () => state,
-    menuPoint: { x: 12, y: 40 }
+    menuPoint: { x: 70, y: 40 }
   };
 
   // ---- Tooltips -----------------------------------------------------------
@@ -65,22 +63,19 @@
     tooltip.hidden = false;
     const anchor = target.getBoundingClientRect();
     const size = tooltip.getBoundingClientRect();
-    const viewport = document.documentElement;
-    // Pages cover the chrome's surroundings, so a tip has to stay inside it.
-    const inSidebar = state?.layout === "sidebar" && !state.panel && target.closest("#sidebar");
-    let left = Math.max(2, Math.min((inSidebar ? 296 : viewport.clientWidth) - size.width - 2,
-      anchor.left + (anchor.width - size.width) / 2));
-    let top = anchor.bottom + 4;
-    if (state?.layout === "rail" && !state.panel && target.closest("#bar")) {
-      // The floating bar has no room above or below: sit beside the control.
-      left = Math.max(2, anchor.left - size.width - 6);
+    const view = document.documentElement;
+    // Without an overlay the shell may be only the rail, so the tip goes below
+    // the control; with one there is room beside it.
+    let left = anchor.left + (anchor.width - size.width) / 2;
+    let top = anchor.bottom + 1;
+    if (state?.panel && target.closest("#rail")) {
+      left = anchor.right + 10;
       top = anchor.top + (anchor.height - size.height) / 2;
-    } else if (top + size.height > (inSidebar || state?.panel ? viewport.clientHeight : state?.find_open ? 116 : 72) - 2) {
-      top = anchor.top - size.height - 4;
+    } else if (top + size.height > view.clientHeight - 2) {
+      top = anchor.top - size.height - 2;
     }
-    tooltip.style.left = `${left}px`;
-    tooltip.style.top = `${Math.max(2, top)}px`;
-    tooltip.classList.toggle("rail-tip", Boolean(target.closest("#rail")));
+    tooltip.style.left = `${Math.max(1, Math.min(view.clientWidth - size.width - 1, left))}px`;
+    tooltip.style.top = `${Math.max(1, top)}px`;
     tooltip.classList.add("visible");
   };
   document.addEventListener("pointerover", event => {
@@ -99,79 +94,15 @@
   }, true);
   document.documentElement.addEventListener("pointerleave", hideTip);
 
-  // ---- Tab strip ----------------------------------------------------------
-  const createTabNode = id => {
-    const item = el("div", "tab");
-    item.setAttribute("role", "tab");
-    const slot = el("span", "fav-slot");
-    const title = el("button", "tab-title");
-    const close = el("button", "tab-close");
-    close.append(icon("close"));
-    close.dataset.tip = "Close tab · Ctrl+W";
-    close.setAttribute("aria-label", "Close tab");
-    item.append(slot, title, close);
-    item.addEventListener("click", event => {
-      send(event.target.closest(".tab-close") ? "close" : "switch", { id });
-    });
-    item.addEventListener("auxclick", event => {
-      if (event.button === 1) send("close", { id });
-    });
-    item.addEventListener("contextmenu", event => {
-      event.preventDefault();
-      francium.menuPoint = { x: event.clientX, y: event.clientY };
-      send("tab-menu", { id });
-    });
-    return { item, slot, title, favicon: null };
-  };
-
-  const renderTabs = next => {
-    let visible = next.tabs.filter(tab => tab.workspace === next.active_workspace);
-    if (next.compact_mode) visible = visible.filter(tab => tab.id === next.active);
-    if (visible.length > 100) {
-      const active = visible.find(tab => tab.id === next.active);
-      visible = visible.slice(0, 99);
-      if (active && !visible.includes(active)) visible.push(active);
-    }
-    const wanted = new Set(visible.map(tab => tab.id));
-    for (const [id, node] of tabNodes) {
-      if (!wanted.has(id)) {
-        node.item.remove();
-        tabNodes.delete(id);
-      }
-    }
-    visible.forEach((tab, index) => {
-      let node = tabNodes.get(tab.id);
-      if (!node) {
-        node = createTabNode(tab.id);
-        tabNodes.set(tab.id, node);
-      }
-      const label = tab.title || "New tab";
-      node.item.classList.toggle("active", tab.id === next.active);
-      node.item.classList.toggle("hibernated", tab.hibernated);
-      node.item.classList.toggle("dimmed", tab.dimmed);
-      node.item.setAttribute("aria-selected", String(tab.id === next.active));
-      if (node.favicon !== tab.favicon) {
-        node.favicon = tab.favicon;
-        node.slot.replaceChildren(favicon(tab));
-      }
-      node.title.textContent = label;
-      node.title.dataset.tip = tab.hibernated ? `${label} · Hibernated`
-        : tab.group ? `${label} · ${tab.group}` : label;
-      if (tabStrip.children[index] !== node.item) {
-        tabStrip.insertBefore(node.item, tabStrip.children[index] || null);
-      }
-    });
-  };
-
   // ---- Popovers -----------------------------------------------------------
+  // Popovers open beside the rail button that owns them.
   const placePopover = (popover, anchorId) => {
     if (popover.hidden) return;
     const anchor = $(anchorId).getBoundingClientRect();
-    // Sidebar and compact states can hide the anchor, which then measures zero.
-    const right = anchor.width ? document.documentElement.clientWidth - anchor.right : 8;
-    popover.style.left = "auto";
-    popover.style.right = `${Math.max(8, right - 4)}px`;
-    popover.style.top = `${anchor.width ? anchor.bottom + 8 : 70}px`;
+    const size = popover.getBoundingClientRect();
+    const view = document.documentElement;
+    popover.style.left = `${anchor.right + 14}px`;
+    popover.style.top = `${Math.max(8, Math.min(anchor.top - 8, view.clientHeight - size.height - 8))}px`;
   };
 
   const renderShield = next => {
@@ -182,10 +113,8 @@
     $("shield-trackers").textContent = trackers;
     $("shield-ads").textContent = ads;
     $("shield-banners").textContent = banners;
-    for (const id of ["shield-count", "rail-count"]) {
-      $(id).textContent = total > 99 ? "99+" : total;
-      $(id).hidden = total === 0;
-    }
+    $("rail-count").textContent = total > 99 ? "99+" : total;
+    $("rail-count").hidden = total === 0;
     const sitePaused = Boolean(next.site_paused);
     $("shield-status").textContent = sitePaused ? "Paused on this site"
       : next.shield_active ? "Active" : "Paused";
@@ -195,53 +124,38 @@
     toggle.disabled = !next.site_origin;
     $("shield-site").textContent = next.site_origin
       ? `${new URL(next.site_origin).host} (reload to apply)` : "Open a website first";
-    for (const id of ["shield", "rail-shield"]) {
-      $(id).classList.toggle("site-paused", sitePaused);
-      $(id).dataset.tip = sitePaused ? "Paused on this site"
-        : id === "shield" ? "Privacy shield" : "Shield";
-    }
+    $("rail-shield").classList.toggle("site-paused", sitePaused);
+    $("rail-shield").dataset.tip = sitePaused ? "Paused here" : "Shield";
   };
 
   window.updateState = next => {
-    const layoutChanged = !state || state.layout !== next.layout;
+    const changed = !state || state.pinned !== next.pinned || state.panel !== next.panel;
     state = next;
     const body = document.body;
-    body.classList.toggle("layout-topbar", next.layout === "topbar");
-    body.classList.toggle("layout-sidebar", next.layout === "sidebar");
-    body.classList.toggle("rail-mode", next.layout === "rail");
+    body.classList.toggle("pinned", Boolean(next.pinned));
     body.classList.toggle("glass", Boolean(next.glass_ui));
     body.classList.toggle("compact-mode", Boolean(next.compact_mode));
     body.classList.toggle("find-open", Boolean(next.find_open));
     body.classList.toggle("overlay-open", Boolean(next.panel));
-    if (layoutChanged) hideTip();
+    if (changed) hideTip();
 
-    renderTabs(next);
     renderShield(next);
-    $("back").disabled = !next.can_back;
-    $("forward").disabled = !next.can_forward;
-    if (document.activeElement !== address) address.value = next.url || "";
-
     const panel = next.panel;
-    for (const [id, name] of [["shield", "shield"], ["downloads", "downloads"],
-      ["more", "more"], ["settings", "settings"]]) {
-      $(id).setAttribute("aria-expanded", String(panel === name));
+    for (const [id, open] of [["rail-tabs", panel === "sidebar" || next.pinned],
+      ["rail-search", panel === "command"], ["rail-library", panel === "bookmarks"],
+      ["rail-downloads", panel === "downloads"], ["rail-shield", panel === "shield"],
+      ["rail-more", panel === "more"], ["rail-settings", panel === "settings"],
+      ["rail-reader", Boolean(next.reader_mode)]]) {
+      $(id).classList.toggle("current", open);
+      $(id).setAttribute("aria-pressed", String(open));
     }
-    $("sidebar-toggle").setAttribute("aria-pressed",
-      String(panel === "sidebar" || next.layout === "sidebar"));
-    for (const [id, name] of [["rail-tabs", "sidebar"], ["rail-shield", "shield"],
-      ["rail-downloads", "downloads"],
-      ["rail-bookmarks", "bookmarks"], ["rail-settings", "settings"]]) {
-      $(id).classList.toggle("current", panel === name);
-    }
-
-    const bookmark = $("omni-bookmark");
-    bookmark.hidden = next.is_new_tab;
-    bookmark.classList.toggle("on", Boolean(next.bookmark_active));
-    bookmark.dataset.tip = next.bookmark_active ? "Remove bookmark" : "Bookmark this page";
-    bookmark.setAttribute("aria-label", bookmark.dataset.tip);
-    const reader = $("omni-reader");
-    reader.hidden = next.is_new_tab;
-    reader.classList.toggle("on", Boolean(next.reader_mode));
+    $("rail-reader").disabled = next.is_new_tab;
+    $("rail-tab-count").textContent = next.tabs
+      .filter(tab => tab.workspace === next.active_workspace).length;
+    const maximize = $("win-max");
+    maximize.querySelector("use").setAttribute("href", next.maximized ? "#i-win-restore" : "#i-win-max");
+    maximize.dataset.tip = next.maximized ? "Restore" : "Maximize";
+    maximize.setAttribute("aria-label", maximize.dataset.tip);
 
     $("more-reopen").disabled = !next.can_reopen;
     $("more-bookmark").disabled = next.is_new_tab;
@@ -254,12 +168,14 @@
       next.split ? "Close split view" : "Split view";
     $("more-focus").querySelector("span").textContent =
       next.compact_mode ? "Exit focus mode" : "Focus mode";
+    $("more-vertical").querySelector("span").textContent =
+      next.settings.vertical_tabs ? "Unpin vertical tabs" : "Pin vertical tabs";
 
     findbar.hidden = !next.find_open;
     $("shield-popover").hidden = panel !== "shield";
     $("more-menu").hidden = panel !== "more";
-    placePopover($("shield-popover"), "shield");
-    placePopover($("more-menu"), "more");
+    placePopover($("shield-popover"), "rail-shield");
+    placePopover($("more-menu"), "rail-more");
     window.franciumOverlayRender?.(next);
   };
   window.franciumRender = window.updateState;
@@ -270,27 +186,37 @@
     button.addEventListener("click", () => send(button.dataset.cmd));
   }
 
+  // The empty parts of the rail move the window. Dragging starts only once the
+  // pointer moves, so that a double click still arrives to toggle maximize.
+  const rail = $("rail");
+  const onBackground = event => event.button === 0 && !event.target.closest("button");
+  let dragFrom = null;
+  rail.addEventListener("mousedown", event => {
+    dragFrom = onBackground(event) ? { x: event.screenX, y: event.screenY } : null;
+  });
+  window.addEventListener("mouseup", () => { dragFrom = null; });
+  window.addEventListener("mousemove", event => {
+    if (!dragFrom || !(event.buttons & 1)) return;
+    if (Math.hypot(event.screenX - dragFrom.x, event.screenY - dragFrom.y) < 4) return;
+    dragFrom = null;
+    send("window_drag");
+  });
+  rail.addEventListener("dblclick", event => {
+    if (onBackground(event)) send("window_toggle_maximize");
+  });
+
   $("shield-exception").addEventListener("click", () => {
     if (state?.site_origin) {
       send("set-site-exception", { origin: state.site_origin, enabled: !state.site_paused });
     }
   });
 
-  // ---- Address, find, zoom, notices --------------------------------------
-  address.addEventListener("focus", () => address.select());
-  address.addEventListener("keydown", event => {
-    if (event.key === "Enter" && address.value.trim()) {
-      const value = address.value;
-      address.blur();
-      emit("navigate", { value });
-    } else if (event.key === "Escape") {
-      address.value = state?.url || "";
-      address.blur();
-    }
-  });
+  // ---- Find, zoom, notices ------------------------------------------------
+  // The omnibox is built by the overlay script.
   window.franciumFocusAddress = () => {
-    address.focus();
-    address.select();
+    const field = $("command-input");
+    field?.focus();
+    field?.select();
   };
 
   const runFind = backward => {
@@ -328,7 +254,10 @@
     clearTimeout(noticeTimer);
     notice.textContent = text;
     notice.hidden = false;
-    noticeTimer = setTimeout(() => { notice.hidden = true; }, 3500);
+    noticeTimer = setTimeout(() => {
+      notice.hidden = true;
+      if (state?.panel === "notice") emit("overlay-close");
+    }, 3500);
   };
 
   // ---- Keyboard -----------------------------------------------------------
@@ -337,12 +266,13 @@
     const control = event.ctrlKey;
     const shift = event.shiftKey;
     if (event.altKey && !control) {
+      if (key === "d") return "focus";
       if (key === "arrowleft") return "back";
       if (key === "arrowright") return "forward";
       return "";
     }
     if (control && !event.altKey) {
-      if (shift) return { t: "undo-close", r: "reader" }[key] || "";
+      if (shift) return { t: "undo-close", r: "reader", a: "search-tabs" }[key] || "";
       return {
         t: "new", w: "close-active", l: "focus", k: "search-tabs", r: "reload",
         f: "find-open", p: "print", tab: "next", "=": "zoom-in", "+": "zoom-in",

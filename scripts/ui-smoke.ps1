@@ -43,6 +43,10 @@ public static class Native {
   [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT p);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int height, bool repaint);
+  [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int command);
+  [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int index);
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint message, IntPtr w, IntPtr l);
 }
 '@
@@ -160,33 +164,100 @@ function Shot([string]$name) {
 }
 function Test-OverlayOpen([string]$name, [string]$selector) {
     $width, $height = Client-Size
-    $open = Wait-Until { (Get-Shell).H -eq $height }
+    $open = Wait-Until { (Get-Shell).W -eq $width -and (Get-Shell).H -eq $height }
     $top = (Get-Children)[0].Handle -eq $script:shell
-    Check "$name expands the toolbar WebView" $open "toolbar=$((Get-Shell).W)x$((Get-Shell).H) client=${width}x$height"
+    Check "$name expands the shell to the window" $open "shell=$((Get-Shell).W)x$((Get-Shell).H) client=${width}x$height"
     Check "$name raises it above page WebViews" $top
     $x, $y = Locate $selector
     $hit = [Native]::WindowFromPoint((Screen-Point $x $y))
-    Check "$name panel is hit-testable on screen" ([Native]::IsChild($script:shell, $hit))
+    Check "$name is visible and hit-testable on screen" ([Native]::IsChild($script:shell, $hit))
     Start-Sleep -Milliseconds 400
 }
-function Test-Closed([string]$name) {
-    $expected = [int](72 * $script:scale)
-    $closed = Wait-Until { (Get-Shell).H -eq $expected }
-    Check "$name returns the toolbar to 72px" $closed "height=$((Get-Shell).H) expected=$expected"
+function Test-Closed([string]$name, [int]$rail = 58) {
+    $width, $height = Client-Size
+    $closed = Wait-Until { (Get-Shell).W -eq (Px $rail) -and (Get-Shell).H -eq $height }
+    Check "$name returns the shell to ${rail}px" $closed "width=$((Get-Shell).W) expected=$(Px $rail)"
 }
 function Region-Of($page) {
     $box = New-Object Native+RECT
-    return [Native]::GetWindowRgnBox($page.Handle, [ref]$box)   # 0: no region
+    return [Native]::GetWindowRgnBox($page.Handle, [ref]$box)   # 0: no region, 3: complex
 }
 function Px([double]$value) { [int][Math]::Round($value * $script:scale) }
-function Test-Framed([int]$top = 60) {
-    $width, $height = Client-Size
+function Test-Framed([int]$left = 66, [int]$top = 8) {
     Wait-Until {
+        $width, $height = Client-Size
         $p = (Get-Pages)[0]
-        $p.X -eq (Px 60) -and $p.Y -eq (Px $top) -and $p.W -eq ($width - (Px 68)) -and $p.H -eq ($height - (Px ($top + 8)))
+        [Math]::Abs($p.X - (Px $left)) -le 1 -and [Math]::Abs($p.Y - (Px $top)) -le 1 -and
+        [Math]::Abs($p.W - ($width - (Px ($left + 8)))) -le 1 -and [Math]::Abs($p.H - ($height - (Px ($top + 8)))) -le 1
     }
 }
+# Colour on screen at a client position, in logical pixels.
+function Pixel([double]$x, [double]$y) {
+    $point = New-Object Native+POINT
+    [void][Native]::ClientToScreen($script:window, [ref]$point)
+    $bitmap = New-Object System.Drawing.Bitmap 1, 1
+    $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+    $graphics.CopyFromScreen($point.X + (Px $x), $point.Y + (Px $y), 0, 0, $bitmap.Size)
+    $color = $bitmap.GetPixel(0, 0)
+    $graphics.Dispose(); $bitmap.Dispose()
+    return $color
+}
+function Hex($color) { '#{0:x2}{1:x2}{2:x2}' -f $color.R, $color.G, $color.B }
+function Window-Rect {
+    $r = New-Object Native+RECT
+    [void][Native]::GetWindowRect($script:window, [ref]$r)
+    return $r
+}
+# Real press, movement and release, in physical screen pixels.
+function Drag([int]$x, [int]$y, [int]$dx, [int]$dy) {
+    [void][Native]::SetCursorPos($x, $y)
+    Start-Sleep -Milliseconds 250
+    [Native]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 150
+    foreach ($step in 1..10) {
+        [void][Native]::SetCursorPos($x + [int]($dx * $step / 10), $y + [int]($dy * $step / 10))
+        [Native]::mouse_event(0x0001, 0, 0, 0, [UIntPtr]::Zero)
+        Start-Sleep -Milliseconds 40
+    }
+    Start-Sleep -Milliseconds 150
+    [Native]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 900
+}
 function Read-Settings { Get-Content (Join-Path $data 'Francium\settings.json') -Raw | ConvertFrom-Json }
+function Tab-Count { [int](State 'tabs.length') }
+function Active-Title { State 'tabs.find(t=>t.id===window.francium.state().active)?.title' }
+# Opens the floating address bar and enters an address with real keys.
+function Open-Omnibox {
+    if ((State 'panel') -ne 'command') { Click '#rail-search' }
+    [void](Wait-Until { (Js 'document.activeElement.id') -eq 'command-input' })
+}
+function Start-Francium {
+    $script:process = Start-Process -FilePath $Exe -PassThru
+    $titled = Wait-Until { $process.Refresh(); $process.MainWindowHandle -ne [IntPtr]::Zero -and $process.MainWindowTitle -eq 'Francium' } 30000
+    Check 'window title is Francium' $titled $process.MainWindowTitle
+    $script:window = $process.MainWindowHandle
+    [void][Native]::MoveWindow($window, 100, 60, 1200, 800, $true)
+    [void][Native]::SetForegroundWindow($window)
+    $found = Wait-Until {
+        foreach ($target in Get-Targets) {
+            if (Invoke-Cdp $target.webSocketDebuggerUrl "!!document.getElementById('rail') && !!window.francium?.state()") {
+                $script:shellSocket = $target.webSocketDebuggerUrl; return $true
+            }
+        }
+        return $false
+    } 30000
+    Check 'the rail started and received state' $found
+    if (-not $found) { throw 'The shell WebView never became ready.' }
+    $script:scale = [double](Js 'window.devicePixelRatio')
+    Start-Sleep -Seconds 2
+    $script:shell = (Get-Children | Where-Object { [Math]::Abs($_.W - 58 * $scale) -le 1 } | Select-Object -First 1).Handle
+    Check 'the shell is a 58px rail at start' ($null -ne $shell) "scale=$scale"
+}
+function Set-Theme([int]$light) {
+    $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
+    if (-not (Test-Path $key)) { New-Item -Path $key -Force | Out-Null }
+    Set-ItemProperty -Path $key -Name AppsUseLightTheme -Value $light -Type DWord
+}
 
 # ---- Web page helpers -------------------------------------------------------
 # The visible page only; hidden tabs report visibilityState "hidden".
@@ -200,8 +271,8 @@ function Page-Js([string]$expression) {
     if ($target) { Invoke-Cdp $target.webSocketDebuggerUrl $expression }
 }
 function Go([string]$url, [string]$expect) {
-    Click '#address'
-    [void](Js "(()=>{const a=document.getElementById('address');a.value='$url';a.focus();return 1})()")
+    Open-Omnibox
+    [void](Js "(()=>{const a=document.getElementById('command-input');a.value='$url';a.focus();return 1})()")
     Press @(0x0D)
     if ($expect) {
         [void](Wait-Until { (Page-Js "location.href.includes('$expect') && document.readyState==='complete'") -eq $true } 20000)
@@ -246,36 +317,35 @@ $env:LOCALAPPDATA = $data
 $env:FRANCIUM_SMOKE_PORT = "$Port"
 $process = $null
 try {
-    $process = Start-Process -FilePath $Exe -PassThru
-    $titled = Wait-Until { $process.Refresh(); $process.MainWindowHandle -ne [IntPtr]::Zero -and $process.MainWindowTitle -eq 'Francium' } 30000
-    Check 'window title is Francium' $titled $process.MainWindowTitle
-    $script:window = $process.MainWindowHandle
-    [void][Native]::MoveWindow($window, 0, 0, 1200, 800, $true)
-    [void][Native]::SetForegroundWindow($window)
+    Set-Theme 0
+    Start-Francium
 
-    $found = Wait-Until {
-        foreach ($target in Get-Targets) {
-            if (Invoke-Cdp $target.webSocketDebuggerUrl "!!document.getElementById('bar') && !!document.querySelector('.tab')") {
-                $script:shellSocket = $target.webSocketDebuggerUrl; return $true
-            }
-        }
-        return $false
-    } 30000
-    Check 'toolbar started and rendered a tab' $found
-    if (-not $found) { throw 'The toolbar WebView never became ready.' }
-    $script:scale = [double](Js 'window.devicePixelRatio')
-    Start-Sleep -Seconds 2
-    $script:shell = (Get-Children | Where-Object { [Math]::Abs($_.H - 72 * $scale) -le 1 } | Select-Object -First 1).Handle
-    Check 'toolbar WebView is 72px at start' ($null -ne $shell) "scale=$scale"
-    Shot '01-start'
+    # 1. Frameless window, rail, rounded page.
+    $width, $height = Client-Size
+    $outer = Window-Rect
+    Check 'the window has no title bar or native border' ($outer.Right - $outer.Left -eq $width -and $outer.Bottom - $outer.Top -eq $height) "window=$($outer.Right - $outer.Left)x$($outer.Bottom - $outer.Top) client=${width}x$height"
+    Check 'the rail spans the full height' ((Get-Shell).H -eq $height -and (Get-Shell).X -eq 0 -and (Get-Shell).Y -eq 0)
+    Check 'the page is inset at x=66 y=8' (Test-Framed) "page=$((Get-Pages)[0].X),$((Get-Pages)[0].Y) $((Get-Pages)[0].W)x$((Get-Pages)[0].H)"
+    Check 'the page window has a rounded region (SetWindowRgn)' ((Region-Of (Get-Pages)[0]) -eq 3)
+    Check 'DWM accepted the rounded-corner preference' (@(Get-Content (Join-Path $data 'Francium\ui.log') | Where-Object { $_ -like 'chrome:dwm-corner=0x00000000*' }).Count -eq 1) (@(Get-Content (Join-Path $data 'Francium\ui.log') -TotalCount 1) -join '')
+    $gap = Pixel 62 400
+    Check 'the outer frame is #08090b in dark mode' ((Hex $gap) -eq '#08090b') (Hex $gap)
+    Shot '01-start-dark'
+    Go 'https://example.com' 'example.com'
+    $corner = Pixel 66.5 8.5
+    $inside = Pixel 90 30
+    Check 'the page corner is really rounded on screen' ($corner.GetBrightness() -lt 0.2 -and $inside.GetBrightness() -gt 0.6) "corner=$(Hex $corner) inside=$(Hex $inside)"
+    Shot '02-page-dark'
 
-    # 1. Each panel opens by real click and closes with Escape.
+    # 2. Every rail button opens its card by real click.
     $panels = @(
-        @('settings', '#settings', '#settings-card', '02-settings'),
-        @('downloads', '#downloads', '#downloads-card', '03-downloads'),
-        @('sidebar', '#sidebar-toggle', '#sidebar .quick', '04-sidebar'),
-        @('more', '#more', '#more-menu', '05-more'),
-        @('shield', '#shield', '#shield-popover', '06-shield'))
+        @('tabs flyout', '#rail-tabs', '#sidebar .new-tab', '03-tabs'),
+        @('omnibox', '#rail-search', '#command-input', '04-omnibox'),
+        @('library', '#rail-library', '#bookmarks-card', '05-library'),
+        @('downloads card', '#rail-downloads', '#downloads-card', '06-downloads'),
+        @('shield popover', '#rail-shield', '#shield-popover', '07-shield'),
+        @('More menu', '#rail-more', '#more-menu', '08-more'),
+        @('settings modal', '#rail-settings', '#settings-card', '09-settings'))
     foreach ($panel in $panels) {
         Click $panel[1]
         Test-OverlayOpen $panel[0] $panel[2]
@@ -283,151 +353,215 @@ try {
         Press @(0x1B)
         Test-Closed "Escape after $($panel[0])"
     }
-    Shot '07-closed'
-
-    # 2. Scrim click, and switching between panels without getting stuck.
-    Click '#settings'
-    $width, $height = Client-Size
-    Click-At 20 (($height / $scale) - 20)
-    Test-Closed 'scrim click'
-    Click '#more'
-    Click '#more-menu [data-cmd="sidebar-toggle"], #sidebar-toggle'
-    Test-OverlayOpen 'sidebar button while More is open' '#sidebar .quick'
-    Click '#settings'
-    Test-OverlayOpen 'settings button while sidebar is open' '#settings-card'
-
-    # 3. Controls inside an overlay respond to real clicks and persist.
-    Click '#setting-glass_ui'
-    Check 'glass switch saves glass_ui=true' (Wait-Until { (Read-Settings).glass_ui -eq $true })
-    Start-Sleep -Milliseconds 500
-    Shot '08-glass-settings'
-    Press @(0x1B)
-    Start-Sleep -Milliseconds 500
-    Shot '08b-glass-newtab'
-    Click '#settings'
-    Click '#setting-glass_ui'
-    Check 'glass switch saves glass_ui=false' (Wait-Until { (Read-Settings).glass_ui -eq $false })
-
-    Click '#setting-layout_mode'
-    Press @(0x23); Press @(0x0D)                    # End, Enter: Slim rail
-    Check 'layout select saves rail' (Wait-Until { (Read-Settings).layout_mode -eq 'rail' }) (Read-Settings).layout_mode
-    Press @(0x1B)
-    Check 'rail frames the page below the address bar' (Test-Framed) "page=$((Get-Pages)[0].X),$((Get-Pages)[0].Y)"
-    $width, $height = Client-Size
-    Check 'rail chrome sits beneath the page and fills the window' ((Get-Shell).W -eq $width -and (Get-Shell).H -eq $height -and (Get-Children)[-1].Handle -eq $shell)
-    Check 'rail page window is clipped to a rounded region' ((Region-Of (Get-Pages)[0]) -ne 0)
-    Shot '09-rail'
-
-    $x, $y = Locate '#address'
-    Check 'rail address bar is hit-testable' ([Native]::IsChild($shell, [Native]::WindowFromPoint((Screen-Point $x $y))))
-    Click '#address'
-    foreach ($key in 0x45, 0x58, 0x41, 0x4D, 0x50, 0x4C, 0x45, 0xBE, 0x43, 0x4F, 0x4D) { Press @($key) }
-    Press @(0x0D)
-    Check 'rail address bar navigates' (Wait-Until { (Js 'window.francium.state().url') -like '*example.com*' } 15000) (Js 'window.francium.state().url')
-    Start-Sleep -Seconds 2
-    Shot '09b-rail-website'
-    Check 'rail back button is enabled' (Wait-Until { -not (Js "document.getElementById('back').disabled") })
-    Click '#back'
-    Check 'rail back button returns to New Tab' (Wait-Until { (Js 'window.francium.state().url') -notlike '*example.com*' })
-
-    Click '#shield'
-    Test-OverlayOpen 'rail shield popover' '#shield-popover'
-    Shot '10-rail-shield'
-    Press @(0x1B)
-    Check 'Escape returns rail chrome beneath the page' (Wait-Until { (Get-Children)[-1].Handle -eq $shell })
-    Click '#rail-search'
-    Check 'rail search focuses the address bar' (Wait-Until { (Js 'document.activeElement.id') -eq 'address' })
-    Press @(0x11, 0x46)
-    Check 'rail find bar pushes the page down' (Test-Framed 104) "page.y=$((Get-Pages)[0].Y)"
-    Shot '10b-rail-find'
-    Click '#find-close'
-    Check 'rail find closes' (Test-Framed)
-
-    Click '#rail-tabs'
-    Test-OverlayOpen 'rail tabs' '#sidebar .quick'
-    Shot '11-rail-sidebar'
-    Press @(0x1B)
-
     Click '#rail-settings'
-    Click '#setting-layout_mode'
-    Press @(0x24); Press @(0x28); Press @(0x0D)     # Home, Down, Enter: sidebar
-    Check 'layout select saves sidebar' (Wait-Until { (Read-Settings).layout_mode -eq 'sidebar' }) (Read-Settings).layout_mode
+    $width, $height = Client-Size
+    $under = Pixel (($width / $scale) - 40) 40
+    Check 'the page shows dimmed through the scrim' ($under.GetBrightness() -gt 0.25 -and $under.GetBrightness() -lt 0.8) (Hex $under)
+    Click-At (($width / $scale) - 30) (($height / $scale) - 30)
+    Test-Closed 'scrim click'
+    Click '#rail-downloads'
+    Click '#rail-downloads'
+    Test-Closed 'clicking the active rail icon again'
+    Click '#rail-more'
+    Click '#more-menu [data-cmd="settings"]'
+    Test-OverlayOpen 'Settings from the More menu' '#settings-card'
     Press @(0x1B)
-    $docked = Wait-Until { (Get-Pages)[0].X -eq [int](296 * $scale) }
-    Check 'docked sidebar insets content to x=296' $docked "content.x=$((Get-Pages)[0].X)"
-    Check 'docked toolbar sits below the page' ((Get-Children)[-1].Handle -eq $shell)
-    Check 'leaving the rail removes the rounded region' (Wait-Until { (Region-Of (Get-Pages)[0]) -eq 0 })
-    Shot '12-docked'
-    $before = [int](Js "document.querySelectorAll('.side-tab').length")
-    Click '#sidebar [data-quick="new"]'
-    Check 'sidebar New tab quick card adds a tab' (Wait-Until { [int](Js "document.querySelectorAll('.side-tab').length") -eq $before + 1 })
-    Click '#settings'
-    Click '#setting-layout_mode'
-    Press @(0x24); Press @(0x0D)                    # Home, Enter: top bar
-    Check 'layout select saves topbar' (Wait-Until { (Read-Settings).layout_mode -eq 'topbar' }) (Read-Settings).layout_mode
-    Press @(0x1B)
-    Test-Closed 'returning to top bar'
 
-    # 4. More-menu actions must not leave an invisible layer over the page.
-    Click '#more'
+    # 3. Floating omnibox.
+    Click-Page 'body'
+    Press @(0x11, 0x4C)
+    Check 'Ctrl+L opens the omnibox with the address selected' (Wait-Until { (Js "(e=>e.id==='command-input'&&e.value.includes('example.com')&&e.selectionEnd-e.selectionStart===e.value.length)(document.activeElement)") -eq $true })
+    $box = Js "(()=>{const r=document.querySelector('.command-box').getBoundingClientRect();return [r.width,r.height,r.left+r.width/2,innerWidth/2].join()})()"
+    $bw, $bh, $mid, $half = $box.Split(',') | ForEach-Object { [double]::Parse($_, [Globalization.CultureInfo]::InvariantCulture) }
+    Check 'the omnibox is a centred 44px pill' ($bh -eq 44 -and $bw -ge 560 -and $bw -le 680 -and [Math]::Abs($mid - $half) -le 1) $box
+    Shot '10-omnibox-url'
+    Press @(0x1B)
+    Press @(0x12, 0x44)
+    Check 'Alt+D opens the omnibox' (Wait-Until { (State 'panel') -eq 'command' })
+    Press @(0x2E)
+    Press @(0x10, 0x31)
+    foreach ($key in 0x47, 0x48, 0x20, 0x52, 0x55, 0x53, 0x54) { Press @($key) }
+    Press @(0x0D)
+    Check '!gh rust searches GitHub' (Wait-Until { (State 'url') -like '*github.com/search*q=rust*' } 20000) (State 'url')
+    Test-Closed 'Enter closes the omnibox'
+    Start-Sleep -Seconds 2
+    Open-Omnibox
+    Click '#nav-back'
+    Check 'the omnibox back button works' (Wait-Until { (State 'url') -like '*example.com*' } 15000) (State 'url')
+
+    # 4. Find bar, reader mode, focus mode, split view.
+    Click-Page 'body'
+    Press @(0x11, 0x46)
+    Check 'find moves the page below the find bar' (Test-Framed 66 60) "page.y=$((Get-Pages)[0].Y)"
+    Shot '11-find'
+    Click '#find-close'
+    Check 'closing find restores the page' (Test-Framed)
+    Test-Closed 'closing find'
+    Click '#rail-reader'
+    Check 'the rail reader button turns reader mode on' (Wait-Until { (State 'reader_mode') -eq $true })
+    Shot '12-reader'
+    Click '#rail-reader'
+    Check 'and off again' (Wait-Until { (State 'reader_mode') -eq $false })
+    Press @(0x7A)
+    Check 'F11 focus mode leaves only home and More' (Wait-Until { [int](Js "[...document.querySelectorAll('.rail-btn')].filter(b=>b.checkVisibility()).length") -eq 2 })
+    Shot '13-focus'
+    Press @(0x7A)
+    Check 'F11 again restores the rail' (Wait-Until { [int](Js "[...document.querySelectorAll('.rail-btn')].filter(b=>b.checkVisibility()).length") -eq 9 })
+    Click '#rail-more'
     Click '#more-menu [data-cmd="split-toggle"]'
+    Check 'split view shows two rounded pages' (Wait-Until { @(Get-Pages).Count -eq 2 -and @(Get-Pages | Where-Object { (Region-Of $_) -eq 3 }).Count -eq 2 }) "pages=$(@(Get-Pages).Count)"
     Test-Closed 'More > Split view'
-    Check 'split view shows two pages' (Wait-Until { @(Get-Pages).Count -eq 2 }) "pages=$(@(Get-Pages).Count)"
-    Shot '13-split'
-    Click '#more'
+    Shot '14-split'
+    Click '#rail-more'
     Click '#more-menu [data-cmd="split-toggle"]'
     Check 'split view closes' (Wait-Until { @(Get-Pages).Count -eq 1 })
 
-    # 5. Tab strip, context menu, find bar, keyboard.
-    $count = [int](Js "document.querySelectorAll('.tab').length")
-    Click '#newtab'
-    Check 'new-tab button adds a tab' (Wait-Until { [int](Js "document.querySelectorAll('.tab').length") -eq $count + 1 })
-    Click '.tab.active .tab-close'
-    Check 'tab close button removes it' (Wait-Until { [int](Js "document.querySelectorAll('.tab').length") -eq $count })
-    Click '.tab.active .tab-title' -Right
-    Test-OverlayOpen 'tab context menu' '#context-menu'
-    Shot '14-context'
+    # 5. Tabs, workspaces, groups.
+    $count = Tab-Count
+    Click '#rail-tabs'
+    Click '#sidebar .new-tab'
+    Check 'New Tab adds a tab and opens an empty omnibox' (Wait-Until { (Tab-Count) -eq $count + 1 -and (State 'panel') -eq 'command' -and (Js "document.getElementById('command-input').value") -eq '' })
+    Shot '15-new-tab'
     Press @(0x1B)
-    Test-Closed 'Escape after context menu'
-    Click '#address'
-    Press @(0x11, 0x46)                              # Ctrl+F
-    $find = Wait-Until { (Get-Shell).H -eq [int](116 * $scale) -and (Get-Pages)[0].Y -eq [int](116 * $scale) }
-    Check 'find bar is visible above the page' $find "toolbar=$((Get-Shell).H) content.y=$((Get-Pages)[0].Y)"
-    Shot '15-find'
-    Click '#find-close'
-    Test-Closed 'closing find'
-    Click '#address'
-    Press @(0x11, 0x4B)                              # Ctrl+K
-    Test-OverlayOpen 'Ctrl+K' '#tab-search'
+    Press @(0x11, 0x54)
+    Check 'Ctrl+T does the same' (Wait-Until { (Tab-Count) -eq $count + 2 -and (State 'panel') -eq 'command' })
+    Press @(0x1B)
+    Press @(0x11, 0x57)
+    Check 'Ctrl+W closes a tab' (Wait-Until { (Tab-Count) -eq $count + 1 })
+    Click '#rail-tabs'
+    Click '.side-tab.active .side-tab-close'
+    Check 'the close button in the flyout closes a tab' (Wait-Until { (Tab-Count) -eq $count })
+    Click '.side-tab-open'
+    Check 'choosing a tab closes the flyout' (Wait-Until { (State 'panel') -eq '' })
+    Click '#rail-tabs'
+    Click '.side-tab.active .side-tab-open' -Right
+    Test-OverlayOpen 'tab context menu' '#context-menu'
+    Shot '16-context'
+    Press @(0x1B)
+    Press @(0x11, 0x4B)
     Check 'Ctrl+K focuses tab search' (Wait-Until { (Js 'document.activeElement.id') -eq 'tab-search' })
     Press @(0x1B)
+    Press @(0x11, 0x10, 0x41)
+    Check 'Ctrl+Shift+A opens the tabs flyout' (Wait-Until { (State 'panel') -eq 'sidebar' })
+    Click '#workspace-add'
+    Click '.side-create button'
+    Check 'a workspace can be added' (Wait-Until { [int](State 'workspaces.length') -eq 2 })
+    if ((State 'panel') -ne 'sidebar') { Click '#rail-tabs' }
+    Shot '17-workspaces'
+    Click '.space:not(.current)'
+    Check 'a workspace pill switches workspace' (Wait-Until { (State 'active_workspace') -eq 'Default' })
+    if ((State 'panel') -ne 'sidebar') { Click '#rail-tabs' }
+    Press @(0x1B)
 
-    # 6. Web pages cannot drive privileged commands.
+    # 6. Pinned vertical tabs.
+    Click '#rail-settings'
+    Click '#setting-vertical_tabs'
+    Check 'the setting is saved' (Wait-Until { (Read-Settings).vertical_tabs -eq $true })
+    Press @(0x1B)
+    Test-Closed 'pinned vertical tabs' 318
+    Check 'pinned tabs shift the page to x=326' (Test-Framed 326) "page.x=$((Get-Pages)[0].X)"
+    Shot '18-pinned'
+    Click '#rail-more'
+    Click '#more-menu [data-cmd="vertical-tabs-toggle"]'
+    Check 'More unpins them' (Wait-Until { (Read-Settings).vertical_tabs -eq $false })
+    Test-Closed 'unpinning'
+    Check 'the page returns to x=66' (Test-Framed)
+
+    # 7. All eight resize edges and corners, with real drags.
+    [void][Native]::MoveWindow($window, 300, 150, 900, 600, $true)
+    Start-Sleep -Seconds 1
+    $edges = @(
+        @('left', 0, 0.5, -40, 0), @('right', 1, 0.5, 40, 0), @('top', 0.5, 0, 0, -30), @('bottom', 0.5, 1, 0, 30),
+        @('top-left', 0, 0, -40, -30), @('top-right', 1, 0, 40, -30), @('bottom-left', 0, 1, -40, 30), @('bottom-right', 1, 1, 40, 30))
+    foreach ($edge in $edges) {
+        $name, $fx, $fy, $dx, $dy = $edge
+        [void][Native]::MoveWindow($window, 300, 150, 900, 600, $true)
+        Start-Sleep -Milliseconds 600
+        $r = Window-Rect
+        $x = if ($fx -eq 0) { $r.Left + 2 } elseif ($fx -eq 1) { $r.Right - 3 } else { [int](($r.Left + $r.Right) / 2) }
+        $y = if ($fy -eq 0) { $r.Top + 2 } elseif ($fy -eq 1) { $r.Bottom - 3 } else { [int](($r.Top + $r.Bottom) / 2) }
+        Drag $x $y $dx $dy
+        $n = Window-Rect
+        $dw = ($n.Right - $n.Left) - 900
+        $dh = ($n.Bottom - $n.Top) - 600
+        $ok = [Math]::Abs($dw - [Math]::Abs($dx)) -le 3 -and [Math]::Abs($dh - [Math]::Abs($dy)) -le 3
+        Check "resize from the $name" ($ok -and (Test-Framed) -and (Region-Of (Get-Pages)[0]) -eq 3 -and (Get-Shell).H -eq (Client-Size)[1]) "grew by $dw x $dh"
+    }
+    Shot '19-resized'
+
+    # 8. Moving, maximizing, minimizing.
+    [void][Native]::MoveWindow($window, 100, 60, 1200, 800, $true)
+    Start-Sleep -Seconds 1
+    $x, $y = Locate '.rail-spacer'
+    $from = Screen-Point $x $y
+    Drag $from.X $from.Y 120 70
+    $moved = Window-Rect
+    Check 'dragging the empty rail moves the window' ([Math]::Abs($moved.Left - 220) -le 4 -and [Math]::Abs($moved.Top - 130) -le 4) "now at $($moved.Left),$($moved.Top)"
+    Start-Sleep -Seconds 1
+    $x, $y = Locate '.rail-spacer'
+    Click-At $x $y
+    $x, $y = Locate '.rail-spacer'
+    $point = Screen-Point $x $y
+    [void][Native]::SetCursorPos($point.X, $point.Y)
+    foreach ($i in 1..2) {
+        [Native]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero); [Native]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+        Start-Sleep -Milliseconds 80
+    }
+    Check 'double-clicking the rail maximizes' (Wait-Until { [Native]::IsZoomed($window) })
+    Start-Sleep -Seconds 1
+    Add-Type -AssemblyName System.Windows.Forms
+    $work = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+    $width, $height = Client-Size
+    Check 'maximized fills exactly the work area' ($width -eq $work.Width -and $height -eq $work.Height) "client=${width}x$height work=$($work.Width)x$($work.Height)"
+    Check 'the maximized page is framed' (Test-Framed)
+    Check 'the maximize button shows Restore' (Wait-Until { (Js "document.getElementById('win-max').dataset.tip") -eq 'Restore' })
+    Shot '20-maximized'
+    Click '#win-max'
+    Check 'the restore button restores' (Wait-Until { -not [Native]::IsZoomed($window) })
+    Click '#win-max'
+    Check 'the maximize button maximizes' (Wait-Until { [Native]::IsZoomed($window) })
+    Click '#win-max'
+    [void](Wait-Until { -not [Native]::IsZoomed($window) })
+    Click '#win-min'
+    Check 'the minimize button minimizes' (Wait-Until { [Native]::IsIconic($window) })
+    [void][Native]::ShowWindow($window, 9)
+    [void][Native]::SetForegroundWindow($window)
+    Start-Sleep -Seconds 1
+    Check 'restoring brings the page back' (Test-Framed)
+    [void][Native]::MoveWindow($window, 100, 60, 1200, 800, $true)
+    Start-Sleep -Seconds 1
+    $x, $y = Locate '#win-close'
+    [void][Native]::SetCursorPos((Screen-Point $x $y).X, (Screen-Point $x $y).Y)
+    Start-Sleep -Seconds 1
+    Shot '21-close-hover'
+    Check 'close hover is #e81123' ((Js "getComputedStyle(document.getElementById('win-close')).backgroundColor") -eq 'rgb(232, 17, 35)')
+
+    # 9. Web pages cannot drive privileged commands.
     $page = Get-Targets | Where-Object { $_.webSocketDebuggerUrl -ne $shellSocket } | Select-Object -First 1
-    [void](Invoke-Cdp $page.webSocketDebuggerUrl "window.ipc.postMessage(JSON.stringify({cmd:'set-setting',key:'block_ads_trackers',value:false}))")
+    foreach ($message in "{cmd:'set-setting',key:'block_ads_trackers',value:false}", "{cmd:'set-site-exception',origin:'https://evil.example',enabled:true}", "{cmd:'window_close'}") {
+        [void](Invoke-Cdp $page.webSocketDebuggerUrl "window.ipc.postMessage(JSON.stringify($message))")
+    }
     Start-Sleep -Seconds 1
     Check 'page IPC cannot change settings' ((Read-Settings).block_ads_trackers -eq $true)
-    [void](Invoke-Cdp $page.webSocketDebuggerUrl "window.ipc.postMessage(JSON.stringify({cmd:'set-site-exception',origin:'https://evil.example',enabled:true}))")
-    Start-Sleep -Seconds 1
     Check 'page IPC cannot add a shield exception' (-not (Test-Path (Join-Path $data 'Francium\exceptions.json')))
+    Check 'page IPC cannot close the window' (-not $process.HasExited)
 
-    # 7. Per-site shield exceptions (real clicks on the switch and reload).
-    $reload = '#bar [data-cmd="reload"]'
+    # 10. Per-site shield exceptions (real clicks on the switch and reload).
     Go 'https://example.com' 'example.com'
     $before = [int](State 'privacy.trackers')
     Send-Tracker
     Check 'shield counts a tracker request on example.com' ([int](State 'privacy.trackers') -eq $before + 1) "$before -> $(State 'privacy.trackers')"
-    Click '#shield'
+    Click '#rail-shield'
     Test-OverlayOpen 'shield popover on a site' '#shield-exception'
     Click '#shield-exception'
     $saved = Wait-Until { @((Read-Data 'exceptions.json').ads) -contains 'https://example.com' }
     $file = Read-Data 'exceptions.json'
     Check 'switch writes the origin to ads, trackers and cookies' ($saved -and @($file.trackers) -contains 'https://example.com' -and @($file.cookies) -contains 'https://example.com') ($file | ConvertTo-Json -Compress)
     Check 'popover says paused on this site' (Wait-Until { (Js "document.getElementById('shield-status').textContent") -eq 'Paused on this site' })
-    Check 'shield button shows the paused dot' (Js "document.getElementById('shield').classList.contains('site-paused')")
+    Check 'shield button shows the paused dot' (Js "document.getElementById('rail-shield').classList.contains('site-paused')")
     Shot '20-shield-exception'
     Press @(0x1B)
-    Click $reload
+    Press @(0x74)
     Start-Sleep -Seconds 3
     $before = [int](State 'privacy.trackers')
     Send-Tracker
@@ -437,9 +571,9 @@ try {
     $before = [int](State 'privacy.trackers')
     Send-Tracker
     Check 'another origin is still blocked and counted' ([int](State 'privacy.trackers') -eq $before + 1) "$before -> $(State 'privacy.trackers')"
-    Check 'a page with the same title as the last one does not stay Loading' (Wait-Until { (Js "document.querySelector('.tab.active .tab-title').textContent") -eq 'Example Domain' })
-    Check 'shield is not paused on the other origin' (-not (Js "document.getElementById('shield').classList.contains('site-paused')"))
-    Click '#settings'
+    Check 'a page with the same title as the last one does not stay Loading' (Wait-Until { (Active-Title) -eq 'Example Domain' })
+    Check 'shield is not paused on the other origin' (-not (Js "document.getElementById('rail-shield').classList.contains('site-paused')"))
+    Click '#rail-settings'
     Check 'settings lists the exception' ((Js "document.querySelector('.exception .row-title')?.textContent") -eq 'https://example.com')
     Click '.exception button'
     Check 'Remove deletes the exception' (Wait-Until { @((Read-Data 'exceptions.json').ads).Count -eq 0 })
@@ -450,21 +584,21 @@ try {
     Send-Tracker
     Check 'blocking resumes after Remove' ([int](State 'privacy.trackers') -eq $before + 1)
 
-    # 8. F12 Eruda and More > Developer tools.
+    # 11. F12 Eruda and More > Developer tools.
     Click-Page 'body'
     Press @(0x7B)
     Check 'F12 from the page opens Eruda' (Wait-Until { (Page-Js "typeof window.eruda==='object' && !!document.getElementById('eruda')") -eq $true })
     Shot '22-eruda'
     Press @(0x7B)
     Start-Sleep -Seconds 1
-    Click '#more'
+    Click '#rail-more'
     Click '#more-menu [data-cmd="devtools"]'
     Check 'More > Developer tools opens Eruda' (Wait-Until { (Page-Js "!!document.getElementById('eruda')") -eq $true })
-    Click '#more'
+    Click '#rail-more'
     Click '#more-menu [data-cmd="devtools"]'
     Check 'More > Developer tools closes Eruda' (Wait-Until { (Page-Js "!document.getElementById('eruda')") -eq $true })
 
-    # 9. Downloads.
+    # 12. Downloads.
     $folder = Join-Path $env:USERPROFILE 'Downloads'
     $zip = "'https://github.com/Garvittt-API/Francium-browser/archive/refs/heads/main.zip'"
     Add-Link $zip
@@ -498,7 +632,7 @@ try {
     Add-Link "'https://proof.ovh.net/files/10Gb.dat'"
     Click-Page '#dl'
     [void](Wait-Until { [long](State "downloads.find(d=>d.filename.startsWith('10Gb'))?.received") -gt 0 } 120000)
-    Click '#downloads'
+    Click '#rail-downloads'
     Start-Sleep -Seconds 2
     $one = [long](State "downloads.find(d=>d.filename.startsWith('10Gb'))?.received")
     Start-Sleep -Seconds 2
@@ -522,14 +656,14 @@ try {
     [void][Native]::SetForegroundWindow($window)
     Press @(0x1B)
 
-    # 10. PDF.
+    # 13. PDF.
     $count = @(Downloads-Json).Count
     Go 'https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf'
     Start-Sleep -Seconds 7
     Shot '26-pdf'
-    Check 'the PDF opens in the built-in viewer, not as a download' (@(Downloads-Json).Count -eq $count -and (State 'url') -like '*dummy.pdf') "tab='$(Js "document.querySelector('.tab.active .tab-title')?.textContent")'"
+    Check 'the PDF opens in the built-in viewer, not as a download' (@(Downloads-Json).Count -eq $count -and (State 'url') -like '*dummy.pdf') "tab='$(Active-Title)'"
 
-    # 11. Error page.
+    # 14. Error page.
     Go 'https://example.com' 'example.com'
     Go 'https://nonexistent.invalid/'
     Check 'an unknown host shows the Francium error page' (Wait-Until { (Page-Js "document.getElementById('error-url')?.textContent") -eq 'https://nonexistent.invalid/' } 15000)
@@ -537,10 +671,10 @@ try {
     Shot '27-error-page'
     Click-Page '#retry-btn'
     Check 'Retry reloads and shows the error again' (Wait-Until { (Page-Js "!!document.getElementById('retry-btn')") -eq $true } 15000)
-    Click '#back'
+    Press @(0x12, 0x25)
     Check 'Back leaves the error page' (Wait-Until { (Page-Js 'location.href') -like '*example.com*' } 15000) (Page-Js 'location.href')
 
-    # 12. Permissions.
+    # 15. Permissions.
     $button = '#notifications'
     Go 'https://permission.site' 'permission.site'
     Click-Page $button
@@ -549,25 +683,25 @@ try {
     Press @(0x1B)
     Check 'Escape denies' (Wait-Until { (Page-Js 'Notification.permission') -ne 'granted' -and (State 'prompt') -eq $null })
     Check 'Escape remembers nothing' (-not (Read-Data 'permissions.json'))
-    Click $reload; Start-Sleep -Seconds 3
+    Press @(0x74); Start-Sleep -Seconds 3
     Click-Page $button
     [void](Wait-Until { (State 'prompt.type') -eq 'permission' })
     Click '[data-choice="once"]'
     Check 'Allow once grants' (Wait-Until { (Page-Js 'Notification.permission') -eq 'granted' }) (Page-Js 'Notification.permission')
     Check 'Allow once remembers nothing' (-not (Read-Data 'permissions.json'))
-    Click $reload; Start-Sleep -Seconds 3
+    Press @(0x74); Start-Sleep -Seconds 3
     Click-Page $button
     Check 'Allow once asks again after reload' (Wait-Until { (State 'prompt.type') -eq 'permission' })
     Click '[data-choice="site"]'
     Check 'Allow on this site is saved' (Wait-Until { (Read-Data 'permissions.json').notifications.'https://permission.site' -eq 'allow' })
-    Click $reload; Start-Sleep -Seconds 3
+    Press @(0x74); Start-Sleep -Seconds 3
     Click-Page $button
     Start-Sleep -Seconds 2
     Check 'a saved site is granted without asking' ((State 'prompt') -eq $null -and (Page-Js 'Notification.permission') -eq 'granted') (Page-Js 'Notification.permission')
     Shot '29-notification-granted'
 
     $row = "document.querySelector('.permission .row-title')"
-    Click '#settings'
+    Click '#rail-settings'
     Check 'settings lists the saved permission' (Wait-Until { (Js "$row`?.textContent") -eq 'https://permission.site' })
     [void](Js "document.querySelector('.permission button').scrollIntoView({block:'center'})")
     Start-Sleep -Milliseconds 500
@@ -576,13 +710,13 @@ try {
     Check 'Remove deletes the saved permission' (Wait-Until { -not (Read-Data 'permissions.json').notifications.'https://permission.site' })
     Check 'the list shows its empty state' (Wait-Until { (Js "document.body.textContent.includes('No saved site permissions.')") -and -not (Js "!!$row") })
     Press @(0x1B)
-    Click $reload; Start-Sleep -Seconds 3
+    Press @(0x74); Start-Sleep -Seconds 3
     Click-Page $button
     Check 'a removed site is asked again' (Wait-Until { (State 'prompt.type') -eq 'permission' })
     Press @(0x1B)
 
     foreach ($name in 'camera', 'microphone', 'location', 'read-text') {
-        Click $reload; Start-Sleep -Seconds 3
+        Press @(0x74); Start-Sleep -Seconds 3
         Click-Page "#$name"
         Start-Sleep -Seconds 3
         Shot "30-native-$name"
@@ -591,25 +725,45 @@ try {
         Start-Sleep -Seconds 1
     }
 
-    # 13. Clean shutdown and persisted state.
-    [void][Native]::PostMessage($window, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
-    $exited = $process.WaitForExit(10000)
-    Check 'WM_CLOSE exits within 10s' $exited
+    # 16. Light theme, close button, session restore and clean shutdown.
+    Go 'https://example.com' 'example.com'
+    $before = Tab-Count
+    Click '#win-close'
+    Check 'the close button exits' ($process.WaitForExit(10000))
     Check 'session.json saved' (Test-Path (Join-Path $data 'Francium\session.json'))
+
+    Set-Theme 1
+    Start-Francium
+    Check 'the session is restored' ((Tab-Count) -eq $before) "$(Tab-Count) of $before"
+    Start-Sleep -Seconds 3
+    $gap = Pixel 62 400
+    Check 'the outer frame is #f2f3f5 in light mode' ((Hex $gap) -eq '#f2f3f5') (Hex $gap)
+    Shot '31-light'
+    Click '#rail-tabs'
+    Test-OverlayOpen 'light tabs flyout' '#sidebar .new-tab'
+    Shot '32-light-tabs'
+    Press @(0x1B)
+    Click '#rail-settings'
+    Shot '33-light-settings'
+    Press @(0x1B)
+    [void][Native]::PostMessage($window, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
+    Check 'WM_CLOSE exits within 10s' ($process.WaitForExit(10000))
     $settings = Read-Settings
-    Check 'settings.json has layout_mode=topbar glass_ui=false' ($settings.layout_mode -eq 'topbar' -and $settings.glass_ui -eq $false) ($settings | ConvertTo-Json -Compress)
+    Check 'settings.json saved' ($settings.vertical_tabs -eq $false -and $settings.glass_ui -eq $false) ($settings | ConvertTo-Json -Compress)
 }
 catch {
     Check 'smoke test completed' $false "$($_.Exception.Message) @ line $($_.InvocationInfo.ScriptLineNumber)"
     try { Shot '99-failure' } catch { }
 }
 finally {
+    try { Set-Theme 1 } catch { }
     $log = Join-Path $data 'Francium\ui.log'
     if (Test-Path $log) {
         $entries = Get-Content $log
         foreach ($click in 'click:settings', 'click:downloads-open', 'click:sidebar-toggle', 'click:more', 'click:shield-open',
-            'click:set-site-exception', 'click:set-setting:layout_mode=rail', 'click:set-setting:glass_ui=true',
-            'click:devtools', 'eruda:on', 'eruda:off', 'find:open') {
+            'click:command-open', 'click:bookmarks-open', 'click:reader-toggle', 'click:set-site-exception',
+            'click:set-setting:vertical_tabs=true', 'click:devtools', 'click:window_drag', 'click:window_toggle_maximize',
+            'click:window_minimize', 'click:window_close', 'eruda:on', 'eruda:off', 'find:open') {
             Check "ui.log records $click" ($entries -contains $click)
         }
         $errors = @($entries | Where-Object { $_ -match '^(page-)?error:' })

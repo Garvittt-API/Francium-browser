@@ -12,6 +12,8 @@
     if (control && !alt && !shift && key === "t") command = "new";
     else if (control && !alt && !shift && key === "w") command = "close-active";
     else if (control && !alt && !shift && key === "l") command = "focus";
+    else if (alt && !control && !shift && key === "d") command = "focus";
+    else if (control && !alt && shift && key === "a") command = "search-tabs";
     else if (control && !alt && !shift && key === "k") command = "search-tabs";
     else if (control && !alt && !shift && key === "tab") command = "next";
     else if (control && !alt && !shift && key === "r") command = "reload";

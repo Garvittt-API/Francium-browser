@@ -7,7 +7,7 @@
 /* __FRANCIUM_CSS__ */
   </style>
 </head>
-<body class="layout-topbar">
+<body>
   <script>
     window.addEventListener("error", event => {
       window.ipc?.postMessage(JSON.stringify({
@@ -47,39 +47,41 @@
     <symbol id="i-block" viewBox="0 0 18 18"><circle cx="9" cy="9" r="6.500"/><path d="m4.500 4.500 9 9"/></symbol>
     <symbol id="i-cookie" viewBox="0 0 18 18"><path d="M9 2.500a6.500 6.500 0 1 0 6.500 6.500 3 3 0 0 1-3.300-3.200A3.200 3.200 0 0 1 9 2.500zM6.500 7h.010M7 11.500h.010M11 11h.010" /></symbol>
     <symbol id="i-up" viewBox="0 0 18 18"><path d="m5 11 4-4 4 4"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 18 18"><rect x="3" y="3" width="5" height="5" rx="1.4"/><rect x="10" y="3" width="5" height="5" rx="1.4"/><rect x="3" y="10" width="5" height="5" rx="1.4"/><rect x="10" y="10" width="5" height="5" rx="1.4"/></symbol>
+    <symbol id="i-inbox" viewBox="0 0 18 18"><path d="M3 10 4.800 4.200A1.500 1.500 0 0 1 6.200 3h5.6a1.500 1.500 0 0 1 1.400 1.200L15 10v3.500A1.500 1.500 0 0 1 13.500 15h-9A1.500 1.500 0 0 1 3 13.500zM3 10h3.500l1 2h3l1-2H15"/></symbol>
+    <symbol id="i-library" viewBox="0 0 18 18"><path d="M4 3v12M7.500 3v12M11 3.500l3.800 11"/></symbol>
+    <symbol id="i-tabs" viewBox="0 0 18 18"><rect x="3" y="6" width="9" height="9" rx="2"/><path d="M6 3h7a2 2 0 0 1 2 2v7"/></symbol>
+    <symbol id="i-win-min" viewBox="0 0 10 10"><path d="M1 5h8"/></symbol>
+    <symbol id="i-win-max" viewBox="0 0 10 10"><rect x="1.500" y="1.500" width="7" height="7" rx="1"/></symbol>
+    <symbol id="i-win-restore" viewBox="0 0 10 10"><path d="M3.500 3V1.500h5v5H7M1.500 3.500h5v5h-5z"/></symbol>
   </svg>
 
   <div id="backdrop" aria-hidden="true"></div>
-  <div id="frame" aria-hidden="true"></div>
 
-  <header id="bar">
-    <div id="tabrow">
-      <div id="tabs" role="tablist" aria-label="Tabs"></div>
-      <button class="tool small" id="newtab" data-cmd="new" data-tip="New tab · Ctrl+T" aria-label="New tab"><svg class="icon"><use href="#i-plus"/></svg></button>
+  <nav id="rail" aria-label="Browser rail">
+    <div id="window-controls">
+      <button class="win" id="win-min" data-cmd="window_minimize" data-tip="Minimize" aria-label="Minimize"><svg viewBox="0 0 10 10"><use href="#i-win-min"/></svg></button>
+      <button class="win" id="win-max" data-cmd="window_toggle_maximize" data-tip="Maximize" aria-label="Maximize"><svg viewBox="0 0 10 10"><use href="#i-win-max"/></svg></button>
+      <button class="win" id="win-close" data-cmd="window_close" data-tip="Close" aria-label="Close"><svg viewBox="0 0 10 10"><path d="m1.500 1.500 7 7M8.500 1.500l-7 7"/></svg></button>
     </div>
-    <div id="navrow">
-      <button class="tool" id="back" data-cmd="back" data-tip="Back · Alt+Left" aria-label="Back" disabled><svg class="icon"><use href="#i-back"/></svg></button>
-      <button class="tool" id="forward" data-cmd="forward" data-tip="Forward · Alt+Right" aria-label="Forward" disabled><svg class="icon"><use href="#i-forward"/></svg></button>
-      <button class="tool" id="reload" data-cmd="reload" data-tip="Reload · Ctrl+R" aria-label="Reload"><svg class="icon"><use href="#i-reload"/></svg></button>
-      <button class="tool" id="home" data-cmd="home" data-tip="Home" aria-label="Home"><svg class="icon"><use href="#i-home"/></svg></button>
-      <div id="omnibox">
-        <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
-        <input id="address" autocomplete="off" spellcheck="false" aria-label="Address" placeholder="Search the web or type an address / !bang">
-        <span id="zoom-chip" hidden aria-live="polite"></span>
-        <button class="tool omni" id="omni-reader" data-cmd="reader-toggle" data-tip="Reader mode · Ctrl+Shift+R" aria-label="Reader mode" hidden><svg class="icon"><use href="#i-book"/></svg></button>
-        <button class="tool omni" id="omni-bookmark" data-cmd="bookmark-toggle" data-tip="Bookmark this page" aria-label="Bookmark this page" hidden><svg class="icon"><use href="#i-bookmark"/></svg></button>
-      </div>
-      <div id="actions">
-      <button class="tool" id="shield" data-cmd="shield-open" data-tip="Privacy shield" aria-label="Privacy shield" aria-expanded="false">
-        <svg class="icon"><use href="#i-shield"/></svg><small id="shield-count" hidden>0</small>
-      </button>
-      <button class="tool" id="downloads" data-cmd="downloads-open" data-tip="Downloads" aria-label="Downloads" aria-expanded="false"><svg class="icon"><use href="#i-download"/></svg></button>
-      <button class="tool" id="sidebar-toggle" data-cmd="sidebar-toggle" data-tip="Sidebar tabs · Ctrl+K" aria-label="Sidebar tabs" aria-pressed="false"><svg class="icon"><use href="#i-sidebar"/></svg></button>
-      <button class="tool" id="more" data-cmd="more" data-tip="More" aria-label="More" aria-expanded="false"><svg class="icon"><use href="#i-more"/></svg></button>
-      <button class="tool" id="settings" data-cmd="settings" data-tip="Settings" aria-label="Settings" aria-expanded="false"><svg class="icon"><use href="#i-gear"/></svg></button>
-      </div>
+    <div class="rail-group">
+      <button class="rail-btn" id="rail-home" data-cmd="home" data-tip="Home" aria-label="Francium home"><span class="mark">F</span></button>
+      <button class="rail-btn" id="rail-tabs" data-cmd="sidebar-toggle" data-tip="Tabs" aria-label="Tabs and workspaces"><svg class="icon"><use href="#i-tabs"/></svg><small id="rail-tab-count">1</small></button>
     </div>
-  </header>
+    <div class="rail-group">
+      <button class="rail-btn" id="rail-search" data-cmd="command-open" data-tip="Search" aria-label="Search or enter address"><svg class="icon"><use href="#i-search"/></svg></button>
+      <button class="rail-btn" id="rail-library" data-cmd="bookmarks-open" data-tip="Library" aria-label="Bookmarks and history"><svg class="icon"><use href="#i-library"/></svg></button>
+      <button class="rail-btn" id="rail-downloads" data-cmd="downloads-open" data-tip="Files" aria-label="Downloads"><svg class="icon"><use href="#i-inbox"/></svg></button>
+      <button class="rail-btn" id="rail-shield" data-cmd="shield-open" data-tip="Shield" aria-label="Privacy shield"><svg class="icon"><use href="#i-shield"/></svg><small id="rail-count" hidden>0</small></button>
+    </div>
+    <span class="rail-spacer"></span>
+    <span id="zoom-chip" hidden aria-live="polite"></span>
+    <div class="rail-group">
+      <button class="rail-btn" id="rail-reader" data-cmd="reader-toggle" data-tip="Reader" aria-label="Reader mode"><svg class="icon"><use href="#i-book"/></svg></button>
+      <button class="rail-btn" id="rail-more" data-cmd="more" data-tip="More" aria-label="More tools"><svg class="icon"><use href="#i-grid"/></svg></button>
+      <button class="rail-btn" id="rail-settings" data-cmd="settings" data-tip="Settings" aria-label="Settings"><span class="orb"></span></button>
+    </div>
+  </nav>
 
   <div id="findbar" hidden role="search" aria-label="Find in page">
     <input id="find-input" autocomplete="off" placeholder="Find in page" aria-label="Find in page">
@@ -88,24 +90,12 @@
     <button class="tool" id="find-close" data-tip="Close · Esc" aria-label="Close find"><svg class="icon"><use href="#i-close"/></svg></button>
   </div>
 
-  <nav id="rail" aria-label="Browser rail">
-    <button class="tool rail-btn" id="rail-tabs" data-cmd="sidebar-toggle" data-tip="Tabs" aria-label="Sidebar and tabs"><svg class="icon"><use href="#i-sidebar"/></svg></button>
-    <button class="tool rail-btn" id="rail-shield" data-cmd="shield-open" data-tip="Shield" aria-label="Privacy shield"><svg class="icon"><use href="#i-shield"/></svg><small id="rail-count" hidden>0</small></button>
-    <button class="tool rail-btn" id="rail-search" data-cmd="focus" data-tip="Search" aria-label="Search or enter address"><svg class="icon"><use href="#i-search"/></svg></button>
-    <button class="tool rail-btn" id="rail-workspaces" data-cmd="sidebar-toggle" data-tip="Spaces" aria-label="Workspaces"><svg class="icon"><use href="#i-layers"/></svg></button>
-    <button class="tool rail-btn" id="rail-downloads" data-cmd="downloads-open" data-tip="Files" aria-label="Downloads"><svg class="icon"><use href="#i-download"/></svg></button>
-    <span class="rail-spacer"></span>
-    <button class="tool rail-btn" id="rail-bookmarks" data-cmd="bookmarks-open" data-tip="Marks" aria-label="Bookmarks and history"><svg class="icon"><use href="#i-bookmark"/></svg></button>
-    <button class="tool rail-btn" id="rail-settings" data-cmd="settings" data-tip="Settings" aria-label="Settings"><svg class="icon"><use href="#i-gear"/></svg></button>
-    <button class="orb" id="rail-orb" data-cmd="home" data-tip="Home" aria-label="Francium home">F</button>
-  </nav>
-
   <div id="overlay-layer" hidden>
     <div id="scrim" aria-hidden="true"></div>
     <div id="overlay-content"></div>
   </div>
 
-  <aside id="sidebar" hidden aria-label="Sidebar"></aside>
+  <aside id="sidebar" hidden aria-label="Tabs and workspaces"></aside>
 
   <section id="shield-popover" class="popover" hidden role="dialog" aria-labelledby="shield-title">
     <header>
@@ -142,6 +132,8 @@
     <button role="menuitem" data-cmd="split-toggle" id="more-split"><svg class="icon"><use href="#i-split"/></svg><span>Split view</span></button>
     <button role="menuitem" data-cmd="focus-mode" id="more-focus"><svg class="icon"><use href="#i-focus"/></svg><span>Focus mode</span><kbd>F11</kbd></button>
     <hr>
+    <button role="menuitem" data-cmd="vertical-tabs-toggle" id="more-vertical"><svg class="icon"><use href="#i-sidebar"/></svg><span>Pin vertical tabs</span></button>
+    <button role="menuitem" data-cmd="settings"><svg class="icon"><use href="#i-gear"/></svg><span>Settings</span></button>
     <button role="menuitem" data-cmd="devtools"><svg class="icon"><use href="#i-code"/></svg><span>Developer tools</span><kbd>F12</kbd></button>
   </section>
 

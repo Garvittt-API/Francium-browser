@@ -9,7 +9,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 use tao::event_loop::EventLoopProxy;
-use tao::window::Window;
+use tao::window::{Theme, Window};
 use url::Url;
 use wry::{
     PageLoadEvent, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows,
@@ -19,7 +19,8 @@ use crate::downloads::{self, DownloadEntry};
 use crate::native::{self, PermissionRequests, ScriptId, Transfers};
 use crate::permissions::Permissions;
 use crate::shields::{ShieldExceptions, web_origin};
-use crate::ui::{self, LayoutMode};
+use crate::ui;
+use crate::window_chrome::{self, Frame, Region};
 
 const NEW_TAB_SESSION_URL: &str = "francium://newtab";
 const NEW_TAB_PAGE_TITLE: &str = "New tab - Francium";
@@ -41,40 +42,6 @@ const TRACKER_HOSTS: &[&str] = &[
     "segment.io",
     "hotjar.com",
 ];
-
-const SWP_NOMOVE: u32 = 0x0002;
-const SWP_NOSIZE: u32 = 0x0001;
-const SWP_NOACTIVATE: u32 = 0x0010;
-const SWP_SHOWWINDOW: u32 = 0x0040;
-const HWND_TOP: isize = 0;
-const HWND_BOTTOM: isize = 1;
-
-#[link(name = "gdi32")]
-unsafe extern "system" {
-    fn CreateRoundRectRgn(
-        left: i32,
-        top: i32,
-        right: i32,
-        bottom: i32,
-        ellipse_width: i32,
-        ellipse_height: i32,
-    ) -> isize;
-    fn DeleteObject(object: isize) -> i32;
-}
-
-#[link(name = "user32")]
-unsafe extern "system" {
-    fn SetWindowRgn(hwnd: isize, region: isize, redraw: i32) -> i32;
-    fn SetWindowPos(
-        hwnd: isize,
-        insert_after: isize,
-        x: i32,
-        y: i32,
-        width: i32,
-        height: i32,
-        flags: u32,
-    ) -> i32;
-}
 
 #[derive(Debug)]
 pub enum AppEvent {
@@ -102,6 +69,8 @@ pub enum AppEvent {
     },
     /// A navigation failed and the error page was shown.
     LoadFailed(i32),
+    /// The close button of the frameless window.
+    CloseWindow,
 }
 
 /// A question shown in the toolbar overlay. Dismissing it gives the safe
@@ -134,7 +103,7 @@ struct Tab {
     zoom: f64,
     bounds: ui::ContentBounds,
     applied_bounds: Option<ui::ViewBounds>,
-    region: Option<WindowRegion>,
+    region: Option<Region>,
     visible: bool,
     blocked_http: Option<String>,
     last_active: Instant,
@@ -234,6 +203,11 @@ pub struct Browser {
     web_context: WebContext,
     shell: WebView,
     shell_bounds: Option<ui::ViewBounds>,
+    shell_region: Option<Region>,
+    /// Scale factor, maximised state and theme at the last layout pass.
+    scale: f64,
+    maximized: bool,
+    dark: bool,
     /// Logical client size at the last layout pass.
     client_size: (f64, f64),
     find_open: bool,
@@ -332,21 +306,7 @@ struct Settings {
     tab_hibernate_minutes: u64,
     strict_https: bool,
     vertical_tabs: bool,
-    layout_mode: LayoutMode,
     glass_ui: bool,
-}
-
-impl Settings {
-    /// `vertical_tabs` predates `layout_mode`; either one docks the sidebar
-    /// unless the slim rail is selected.
-    fn effective_layout(&self) -> LayoutMode {
-        match self.layout_mode {
-            LayoutMode::Rail => LayoutMode::Rail,
-            LayoutMode::Sidebar => LayoutMode::Sidebar,
-            LayoutMode::Topbar if self.vertical_tabs => LayoutMode::Sidebar,
-            LayoutMode::Topbar => LayoutMode::Topbar,
-        }
-    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -416,7 +376,6 @@ impl Default for Settings {
             tab_hibernate_minutes: 15,
             strict_https: false,
             vertical_tabs: false,
-            layout_mode: LayoutMode::Topbar,
             glass_ui: false,
         }
     }
@@ -430,6 +389,9 @@ impl Browser {
     ) -> Result<Self, String> {
         fs::create_dir_all(&data_directory)
             .map_err(|error| format!("Cannot create {}: {error}", data_directory.display()))?;
+        // Before any WebView exists, so that they are sized to the final client area.
+        let dark = window.theme() == Theme::Dark;
+        let chrome = window_chrome::install(window, dark)?;
         let session_file = data_directory.join("session.json");
         let settings_file = data_directory.join("settings.json");
         let groups_file = data_directory.join("groups.json");
@@ -460,7 +422,13 @@ impl Browser {
         let mut web_context = WebContext::new(Some(web_data));
 
         let ui_proxy = proxy.clone();
-        let initial_bounds = ui::shell_bounds(window, settings.effective_layout(), false, false);
+        let initial_bounds = ui::shell_bounds(
+            ui::logical_width(window),
+            ui::logical_height(window),
+            settings.vertical_tabs,
+            false,
+            false,
+        );
         let shell = webview_builder(&mut web_context)
             .with_html(ui::toolbar_html())
             .with_bounds(initial_bounds.rect())
@@ -488,6 +456,10 @@ impl Browser {
             web_context,
             shell,
             shell_bounds: Some(initial_bounds),
+            shell_region: None,
+            scale: window.scale_factor(),
+            maximized: window.is_maximized(),
+            dark,
             client_size: (ui::logical_width(window), ui::logical_height(window)),
             find_open: false,
             ui_ready: false,
@@ -529,6 +501,8 @@ impl Browser {
             strict_https,
             session_privacy: PrivacyStats::default(),
         };
+
+        append_ui_log(&browser.ui_log_file, &chrome)?;
 
         let restored = load_session(&browser.session_file);
         if restored.is_empty() {
@@ -720,6 +694,8 @@ impl Browser {
                 url,
                 name,
             } => self.permission_asked(request, tab, &url, name)?,
+            // Handled by the event loop, which owns the process.
+            AppEvent::CloseWindow => {}
             AppEvent::LoadFailed(status) => {
                 append_ui_log(&self.ui_log_file, &format!("load-failed:{status}"))?;
             }
@@ -727,25 +703,29 @@ impl Browser {
         Ok(())
     }
 
-    fn notify(&self, message: &str) -> Result<(), String> {
-        if self.ui_ready {
-            self.shell
-                .evaluate_script(&format!(
-                    "if(window.showNotice)window.showNotice({});",
-                    json!(message)
-                ))
-                .map_err(display_error)?;
+    /// Shows a message. The rail is too narrow for it, so the shell opens an
+    /// otherwise empty overlay that dismisses itself.
+    fn notify(&mut self, message: &str) -> Result<(), String> {
+        if !self.ui_ready {
+            return Ok(());
         }
-        Ok(())
+        if self.panel.name().is_empty() {
+            self.panel = PanelCommandState::open("notice");
+            self.apply_shell()?;
+            self.render()?;
+            self.shell.focus().map_err(display_error)?;
+        }
+        self.shell
+            .evaluate_script(&format!(
+                "if(window.showNotice)window.showNotice({});",
+                json!(message)
+            ))
+            .map_err(display_error)
     }
 
-    fn layout(&self) -> LayoutMode {
-        match self.settings.effective_layout() {
-            LayoutMode::Sidebar if self.sidebar_collapsed || self.compact_mode => {
-                LayoutMode::Topbar
-            }
-            layout => layout,
-        }
+    /// Whether `vertical_tabs` currently keeps the tab column beside the rail.
+    fn pinned(&self) -> bool {
+        self.settings.vertical_tabs && !self.sidebar_collapsed && !self.compact_mode
     }
 
     /// The only place that sizes and stacks WebViews.
@@ -754,71 +734,128 @@ impl Browser {
     /// any command that may have created one, or a new or re-hydrated tab would
     /// cover an open overlay.
     fn apply_layout(&mut self, window: &Window) -> Result<(), String> {
-        let layout = self.layout();
-        let content = ui::bounds(window, layout, self.find_open);
+        self.client_size = (ui::logical_width(window), ui::logical_height(window));
+        self.scale = window.scale_factor();
+        self.maximized = window.is_maximized();
+        let (width, height) = self.client_size;
+        let content = ui::content_bounds(width, height, self.pinned(), self.find_open);
         for tab in &mut self.tabs {
             tab.bounds = content;
         }
         self.layout_tab_views()?;
-        self.shape_tab_views(layout, window.scale_factor())?;
-        self.client_size = (ui::logical_width(window), ui::logical_height(window));
+        self.shape_tab_views()?;
+        self.paint_frame(window);
         self.apply_shell()
     }
 
-    /// Sizes and stacks the toolbar. Separate so that questions raised by a
+    /// Sizes and stacks the shell. Separate so that questions raised by a
     /// page, which arrive without a window at hand, can still be shown.
     fn apply_shell(&mut self) -> Result<(), String> {
-        let layout = self.layout();
         let overlay = self.panel.is_overlay();
         let (width, height) = self.client_size;
-        let target = ui::layout_shell_bounds(width, height, layout, overlay, self.find_open);
+        let target = ui::shell_bounds(width, height, self.pinned(), self.find_open, overlay);
         if self.shell_bounds != Some(target) {
             self.shell
                 .set_bounds(target.rect())
                 .map_err(display_error)?;
             self.shell_bounds = Some(target);
         }
-        set_shell_z_order(&self.shell, overlay)
+        // Leave the resize strip at the window edges to the main window. An
+        // overlay is modal, so its scrim may cover the edges.
+        let region = (!overlay && !self.maximized).then(|| {
+            let (_, _, shell_width, shell_height) = target.physical(self.scale);
+            let edge = (window_chrome::RESIZE_BORDER * self.scale).round() as i32;
+            let spans_window = shell_width >= (width * self.scale).round() as i32;
+            Region {
+                hwnd: window_chrome::handle_of(&self.shell),
+                area: window_chrome::Rect {
+                    left: edge,
+                    top: edge,
+                    right: shell_width - if spans_window { edge } else { 0 },
+                    bottom: shell_height - edge,
+                },
+                diameter: 0,
+            }
+        });
+        if self.shell_region != region {
+            window_chrome::set_region(&self.shell, region)?;
+            self.shell_region = region;
+        }
+        window_chrome::set_z_order(&self.shell, overlay)
     }
 
-    /// The slim rail shows the page as a rounded frame. CSS cannot round a
-    /// native child window, so each page window is clipped with a region.
-    fn shape_tab_views(&mut self, layout: LayoutMode, scale: f64) -> Result<(), String> {
+    /// CSS cannot round a native child window, so each page window is clipped
+    /// with a region.
+    fn shape_tab_views(&mut self) -> Result<(), String> {
         let split = self.split_view;
+        let scale = self.scale;
         for tab in &mut self.tabs {
             let Some(webview) = &tab.webview else {
                 tab.region = None;
                 continue;
             };
-            let hwnd = webview.hwnd().0 as isize;
-            let wanted = (layout == LayoutMode::Rail).then(|| {
-                let bounds = match split {
-                    Some(split) if split.first == tab.id => {
-                        tab.bounds.split_bounds(split.ratio, true)
-                    }
-                    Some(split) if split.second == tab.id => {
-                        tab.bounds.split_bounds(split.ratio, false)
-                    }
-                    _ => tab.bounds.view_bounds(),
-                };
-                let (width, height) = bounds.size();
-                WindowRegion {
-                    hwnd,
-                    width: (width * scale).round() as i32,
-                    height: (height * scale).round() as i32,
-                    diameter: (ui::FRAME_RADIUS * 2.0 * scale).round() as i32,
+            let hwnd = window_chrome::handle_of(webview);
+            let bounds = match split {
+                Some(split) if split.first == tab.id => {
+                    tab.bounds.split_bounds(split.ratio, true)
                 }
+                Some(split) if split.second == tab.id => {
+                    tab.bounds.split_bounds(split.ratio, false)
+                }
+                _ => tab.bounds.view_bounds(),
+            };
+            let (_, _, width, height) = bounds.physical(scale);
+            let wanted = Some(Region {
+                hwnd,
+                area: window_chrome::Rect {
+                    left: 0,
+                    top: 0,
+                    right: width,
+                    bottom: height,
+                },
+                diameter: (ui::FRAME_RADIUS * 2.0 * scale).round() as i32,
             });
             // A re-created WebView has a new handle and starts unclipped.
-            if tab.region.is_some_and(|region| region.hwnd != hwnd) {
-                tab.region = None;
-            }
             if tab.region != wanted {
-                set_window_region(hwnd, wanted)?;
+                window_chrome::set_region(webview, wanted)?;
                 tab.region = wanted;
             }
         }
         Ok(())
+    }
+
+    /// Colours the space around the WebViews and outlines the visible pages.
+    fn paint_frame(&self, window: &Window) {
+        let pages = self
+            .visible_tab_ids()
+            .into_iter()
+            .filter_map(|id| self.tabs.iter().find(|tab| tab.id == id))
+            .map(|tab| {
+                let (x, y, width, height) = self
+                    .target_bounds(tab.id, tab.bounds)
+                    .physical(self.scale);
+                window_chrome::Rect {
+                    left: x,
+                    top: y,
+                    right: x + width,
+                    bottom: y + height,
+                }
+            })
+            .collect();
+        window_chrome::set_frame(
+            window,
+            Frame {
+                dark: self.dark,
+                rail_width: (ui::RAIL_WIDTH * self.scale).round() as i32,
+                corner_diameter: (ui::FRAME_RADIUS * 2.0 * self.scale).round() as i32,
+                pages,
+            },
+        );
+    }
+
+    pub fn set_theme(&mut self, window: &Window, theme: Theme) {
+        self.dark = theme == Theme::Dark;
+        self.paint_frame(window);
     }
 
     pub fn resize(&mut self, window: &Window) -> Result<(), String> {
@@ -981,7 +1018,7 @@ impl Browser {
 
     /// Shows the oldest open question once no other panel is in the way.
     fn present_prompt(&mut self) -> Result<(), String> {
-        if self.prompts.is_empty() || !self.panel.name().is_empty() {
+        if self.prompts.is_empty() || !matches!(self.panel.name(), "" | "notice") {
             return Ok(());
         }
         self.panel = PanelCommandState::open("prompt");
@@ -1122,7 +1159,7 @@ impl Browser {
     }
 
     fn toggle_sidebar(&mut self) -> Result<(), String> {
-        if self.settings.effective_layout() == LayoutMode::Sidebar && !self.compact_mode {
+        if self.settings.vertical_tabs && !self.compact_mode {
             self.sidebar_collapsed = !self.sidebar_collapsed;
             self.close_panel();
             return Ok(());
@@ -1130,14 +1167,16 @@ impl Browser {
         self.toggle_panel("sidebar-toggle")
     }
 
+    /// Opens the floating address bar.
     fn focus_address(&mut self) {
         self.close_panel();
+        self.panel = PanelCommandState::open("command");
         self.pending_scripts
             .push("if(window.franciumFocusAddress)window.franciumFocusAddress();".to_string());
     }
 
     fn search_tabs(&mut self) {
-        if self.layout() == LayoutMode::Sidebar {
+        if self.pinned() {
             self.close_panel();
         } else {
             self.panel = PanelCommandState::open("sidebar");
@@ -1152,7 +1191,7 @@ impl Browser {
             .ok_or_else(|| "Setting name must be a string.".to_string())?;
         let settings = updated_settings(&self.settings, key, value)?;
         save_settings(&self.settings_file, &settings)?;
-        if settings.effective_layout() != self.settings.effective_layout() {
+        if settings.vertical_tabs != self.settings.vertical_tabs {
             self.sidebar_collapsed = false;
         }
         self.settings = settings;
@@ -1190,7 +1229,23 @@ impl Browser {
             let entry = message["message"].as_str().unwrap_or_default();
             return append_ui_log(&self.ui_log_file, &sanitize_log_entry(entry));
         }
-        self.dispatch(command, &message, window)
+        match command {
+            // Window controls must not re-run layout in the middle of a drag.
+            "window_drag" => window.drag_window().map_err(display_error),
+            "window_toggle_maximize" => {
+                window.set_maximized(!window.is_maximized());
+                Ok(())
+            }
+            "window_minimize" => {
+                window.set_minimized(true);
+                Ok(())
+            }
+            "window_close" => self
+                .proxy
+                .send_event(AppEvent::CloseWindow)
+                .map_err(display_error),
+            _ => self.dispatch(command, &message, window),
+        }
     }
 
     /// Messages from web pages. Only the handful of commands the injected
@@ -1315,15 +1370,27 @@ impl Browser {
                 | "tab-sleep"
                 | "tab-group"
                 | "tab-close-others"
+                | "vertical-tabs-toggle"
         ) {
             self.close_panel();
         }
         match command {
             "ui-ready" => self.ui_ready = true,
-            "new" => self.new_tab(window)?,
+            "new" => {
+                self.new_tab(window)?;
+                self.focus_address();
+            }
+            "vertical-tabs-toggle" => {
+                let pinned = !self.settings.vertical_tabs;
+                self.update_setting(&json!("vertical_tabs"), &json!(pinned))?;
+            }
             "switch" => {
                 if let Some(id) = tab_id {
                     self.switch_tab(id)?;
+                    // Choosing a tab dismisses the flyout; a pinned column is not a panel.
+                    if matches!(self.panel.name(), "sidebar" | "context") {
+                        self.close_panel();
+                    }
                     self.focus_page = true;
                 }
             }
@@ -1525,7 +1592,12 @@ impl Browser {
         } else {
             "Loading...".to_string()
         };
-        let bounds = ui::bounds(window, self.layout(), self.find_open);
+        let bounds = ui::content_bounds(
+            ui::logical_width(window),
+            ui::logical_height(window),
+            self.pinned(),
+            self.find_open,
+        );
         self.tabs.push(Tab {
             id,
             title,
@@ -1934,7 +2006,6 @@ impl Browser {
         }
         let state = self.ui_state()?;
         let panel = self.panel.name();
-        let layout = self.layout();
         let mut script = format!("window.updateState({state});");
         match panel {
             "settings" => script.push_str(&format!(
@@ -1947,7 +2018,7 @@ impl Browser {
             )),
             _ => {}
         }
-        if panel == "sidebar" || layout == LayoutMode::Sidebar {
+        if panel == "sidebar" || self.pinned() {
             script.push_str(&format!("window.showFranciumSidebar({state});"));
         }
         if panel.is_empty() {
@@ -2021,7 +2092,8 @@ impl Browser {
             "active": self.active_id,
             "url": active.url,
             "is_new_tab": active.is_new_tab,
-            "layout": self.layout().as_str(),
+            "pinned": self.pinned(),
+            "maximized": self.maximized,
             "panel": self.panel.name(),
             "context_tab": self.context_tab,
             "glass_ui": self.settings.glass_ui,
@@ -2732,7 +2804,6 @@ fn settings_ui_value(settings: &Settings) -> Value {
         "tab_hibernate_minutes": settings.tab_hibernate_minutes,
         "strict_https": settings.strict_https,
         "vertical_tabs": settings.vertical_tabs,
-        "layout_mode": settings.layout_mode.as_str(),
         "glass_ui": settings.glass_ui,
     })
 }
@@ -2770,18 +2841,6 @@ fn updated_settings(current: &Settings, key: &str, value: &Value) -> Result<Sett
             settings.vertical_tabs = value
                 .as_bool()
                 .ok_or_else(|| "vertical_tabs must be a boolean.".to_string())?;
-            if settings.vertical_tabs {
-                settings.layout_mode = LayoutMode::Sidebar;
-            } else if settings.layout_mode == LayoutMode::Sidebar {
-                settings.layout_mode = LayoutMode::Topbar;
-            }
-        }
-        "layout_mode" => {
-            settings.layout_mode = value
-                .as_str()
-                .and_then(LayoutMode::parse)
-                .ok_or_else(|| "layout_mode must be topbar, sidebar, or rail.".to_string())?;
-            settings.vertical_tabs = settings.layout_mode == LayoutMode::Sidebar;
         }
         "glass_ui" => {
             settings.glass_ui = value
@@ -2844,14 +2903,10 @@ fn load_settings(path: &Path) -> Result<Settings, String> {
             },
         },
         strict_https: setting_bool(&value, "strict_https", false)?,
-        vertical_tabs: setting_bool(&value, "vertical_tabs", false)?,
-        layout_mode: match value.get("layout_mode") {
-            None => LayoutMode::Topbar,
-            Some(value) => value
-                .as_str()
-                .and_then(LayoutMode::parse)
-                .ok_or_else(|| format!("Invalid layout_mode in {}.", path.display()))?,
-        },
+        // Earlier builds stored a `layout_mode`; its sidebar choice is now
+        // `vertical_tabs`, and the other choices are all the rail.
+        vertical_tabs: setting_bool(&value, "vertical_tabs", false)?
+            || value.get("layout_mode").and_then(Value::as_str) == Some("sidebar"),
         glass_ui: setting_bool(&value, "glass_ui", false)?,
     })
 }
@@ -3087,7 +3142,6 @@ fn save_settings(path: &Path, settings: &Settings) -> Result<(), String> {
         "tab_hibernate_minutes": settings.tab_hibernate_minutes,
         "strict_https": settings.strict_https,
         "vertical_tabs": settings.vertical_tabs,
-        "layout_mode": settings.layout_mode.as_str(),
         "glass_ui": settings.glass_ui,
     }))
     .map_err(|error| format!("Cannot serialize settings: {error}"))?;
@@ -3119,59 +3173,6 @@ fn load_session(path: &Path) -> Vec<String> {
 
 fn display_error(error: impl std::fmt::Display) -> String {
     error.to_string()
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct WindowRegion {
-    hwnd: isize,
-    width: i32,
-    height: i32,
-    diameter: i32,
-}
-
-/// Rounds a child window, or restores its full rectangle when `region` is `None`.
-fn set_window_region(hwnd: isize, region: Option<WindowRegion>) -> Result<(), String> {
-    let handle = match region {
-        // The right and bottom edges of a GDI region are exclusive.
-        Some(region) => unsafe {
-            CreateRoundRectRgn(
-                0,
-                0,
-                region.width + 1,
-                region.height + 1,
-                region.diameter,
-                region.diameter,
-            )
-        },
-        None => 0,
-    };
-    if region.is_some() && handle == 0 {
-        return Err("Cannot create the page frame region.".to_string());
-    }
-    // On success the window owns the region; otherwise it is still ours to free.
-    if unsafe { SetWindowRgn(hwnd, handle, 1) } == 0 {
-        if handle != 0 {
-            unsafe { DeleteObject(handle) };
-        }
-        return Err("Cannot shape the page WebView.".to_string());
-    }
-    Ok(())
-}
-
-fn set_shell_z_order(shell: &WebView, top: bool) -> Result<(), String> {
-    let hwnd = shell.hwnd().0 as isize;
-    let insert_after = shell_z_order_insert_after(top);
-    let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
-    let result = unsafe { SetWindowPos(hwnd, insert_after, 0, 0, 0, 0, flags) };
-    if result == 0 {
-        return Err("Cannot change the toolbar WebView Z-order.".to_string());
-    }
-
-    Ok(())
-}
-
-fn shell_z_order_insert_after(top: bool) -> isize {
-    if top { HWND_TOP } else { HWND_BOTTOM }
 }
 
 #[cfg(test)]
@@ -3411,46 +3412,27 @@ mod tests {
     }
 
     #[test]
-    fn layout_and_glass_settings_default_serialize_and_validate() {
+    fn glass_and_legacy_layout_settings_load() {
         let defaults = Settings::default();
-        assert_eq!(settings_ui_value(&defaults)["layout_mode"], "topbar");
         assert_eq!(settings_ui_value(&defaults)["glass_ui"], false);
+        assert_eq!(settings_ui_value(&defaults)["vertical_tabs"], false);
 
         let path =
             std::env::temp_dir().join(format!("francium-layout-{}.json", std::process::id()));
-        save_settings(&path, &defaults).unwrap();
-        let saved: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-        assert_eq!(saved["layout_mode"], "topbar");
-        assert_eq!(saved["glass_ui"], false);
+        let glass = updated_settings(&defaults, "glass_ui", &json!(true)).unwrap();
+        save_settings(&path, &glass).unwrap();
+        assert!(load_settings(&path).unwrap().glass_ui);
 
-        let rail = updated_settings(&defaults, "layout_mode", &json!("rail")).unwrap();
-        let rail = updated_settings(&rail, "glass_ui", &json!(true)).unwrap();
-        save_settings(&path, &rail).unwrap();
-        let loaded = load_settings(&path).unwrap();
-        assert_eq!(loaded.layout_mode, LayoutMode::Rail);
-        assert!(loaded.glass_ui);
-
-        // Files written by earlier releases have neither key.
-        fs::write(&path, r#"{"vertical_tabs":true}"#).unwrap();
-        let legacy = load_settings(&path).unwrap();
-        assert_eq!(legacy.effective_layout(), LayoutMode::Sidebar);
-        assert!(!legacy.glass_ui);
-        fs::write(&path, r#"{"layout_mode":"floating"}"#).unwrap();
-        assert!(load_settings(&path).is_err());
+        fs::write(&path, r#"{"layout_mode":"sidebar"}"#).unwrap();
+        assert!(load_settings(&path).unwrap().vertical_tabs);
+        for retired in ["topbar", "rail", "floating"] {
+            fs::write(&path, format!(r#"{{"layout_mode":"{retired}"}}"#)).unwrap();
+            assert!(!load_settings(&path).unwrap().vertical_tabs, "{retired}");
+        }
         fs::remove_file(path).unwrap();
 
-        assert!(updated_settings(&defaults, "layout_mode", &json!("floating")).is_err());
+        assert!(updated_settings(&defaults, "layout_mode", &json!("rail")).is_err());
         assert!(updated_settings(&defaults, "glass_ui", &json!("yes")).is_err());
-    }
-
-    #[test]
-    fn layout_mode_and_vertical_tabs_stay_consistent() {
-        let defaults = Settings::default();
-        let sidebar = updated_settings(&defaults, "vertical_tabs", &json!(true)).unwrap();
-        assert_eq!(sidebar.layout_mode, LayoutMode::Sidebar);
-        let topbar = updated_settings(&sidebar, "layout_mode", &json!("topbar")).unwrap();
-        assert!(!topbar.vertical_tabs);
-        assert_eq!(topbar.effective_layout(), LayoutMode::Topbar);
     }
 
     #[test]
@@ -3483,6 +3465,9 @@ mod tests {
             "download-open-folder",
             "bookmark-remove",
             "settings",
+            "window_close",
+            "window_drag",
+            "vertical-tabs-toggle",
         ] {
             assert!(!is_page_shortcut(command), "{command}");
         }
@@ -3510,12 +3495,6 @@ mod tests {
         let more = panel_command_state("more", initial).unwrap();
         assert!(more.more_open);
         assert!(!more.overlay_open);
-    }
-
-    #[test]
-    fn shell_z_order_uses_top_for_overlay_and_bottom_for_normal_state() {
-        assert_eq!(shell_z_order_insert_after(true), HWND_TOP);
-        assert_eq!(shell_z_order_insert_after(false), HWND_BOTTOM);
     }
 
     #[test]

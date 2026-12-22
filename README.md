@@ -26,7 +26,7 @@
 <div align="center">
   <img src="docs/screenshot.png" alt="Francium Browser Screenshot" width="900" />
   <br />
-  <sub>Francium on Windows 11 — compact toolbar, vertical sidebar, shield stats, and dark theme.</sub>
+  <sub>Francium on Windows 11 — icon rail, rounded page viewport, shield stats, and dark theme.</sub>
 </div>
 -->
 
@@ -56,11 +56,11 @@
 Most modern browsers are powerful, massive, and full of background services. Francium takes the opposite approach:
 
 - **Rust-powered shell, minimal overhead** — Native Windows windowing with `tao` + `wry`; no Electron, no embedded browser runtime bundled into the exe.
-- **Low-RAM design** — One WebView2 per tab, idle tab hibernation, toolbar-hosted overlays (no extra UI renderer processes), and zero background services.
+- **Low-RAM design** — One WebView2 per tab, idle tab hibernation, overlays drawn by the one rail WebView (no extra UI renderer processes), and zero background services.
 - **Privacy by default — and local-only** — Built-in `!bangs`, DuckDuckGo fallback, HTTPS upgrades, tracker/ad filtering, cookie-banner hiding, and fingerprint noise. No telemetry, no remote rule downloads, no accounts.
-- **Useful without clutter** — Vertical sidebar, workspaces, tab groups, split view,
+- **Useful without clutter** — Vertical tabs, workspaces, tab groups, split view,
   reader mode, focus mode, bookmarks, local history search, and downloads —
-  all rendered lightweight inside the existing toolbar WebView.
+  all rendered lightweight inside the one UI WebView.
 - **Honest and open** — MIT licensed, source available, limitations documented clearly.
 
 ---
@@ -68,9 +68,10 @@ Most modern browsers are powerful, massive, and full of background services. Fra
 ## Features
 
 ### Navigation & Address Bar
-- Compact tab strip with favicons, titles, hibernation state, and close buttons
-- Pill address bar with keyboard-first navigation (`Ctrl + L`)
-- Back, forward, reload, home controls with inline SVG icons
+- Tabs flyout with favicons, titles, hibernation state, and close buttons; no top tab strip
+- Floating address bar, hidden until you ask for it (`Ctrl + L`, `Alt + D`, the rail's
+  Search button, or a new tab)
+- Back, forward, reload, home and bookmark buttons under the floating address bar
 - Local `!bangs` routing (resolved instantly with zero network lookup):
   `!w` Wikipedia · `!gh` GitHub · `!hn` Hacker News · `!r` Reddit · `!yt` YouTube · `!ddg` DuckDuckGo · `!mdn` MDN · `!so` Stack Overflow · `!npm` · `!crates` · `!g` Google
 - Smart input parsing:
@@ -86,12 +87,12 @@ Most modern browsers are powerful, massive, and full of background services. Fra
 - **Fingerprint noise** — Subtle deterministic noise on Canvas, Audio, `hardwareConcurrency`, and `deviceMemory` (does not spoof User-Agent or timezone)
 - **Per-site exceptions** — "Disable blocking on this site" in the shield popover;
   excepted sites are listed, and can be removed, in Settings
-- **Local shield stats** — Toolbar shield icon displays blocked trackers, ads, and banners for the current session
+- **Local shield stats** — The shield button on the rail displays blocked trackers, ads, and banners for the current session
 - **Zero telemetry** — No analytics, no pings, no background network requests
 
 ### Low-RAM & Tab Management
 - **Tab hibernation** — Idle background tabs are suspended/hibernated after a configurable delay (`5 / 15 / 30 min` or `Never`)
-- **Vertical sidebar** — Toggleable left sidebar with pinned or hover-reveal behavior
+- **Vertical tabs** — A flyout beside the rail (`Ctrl + Shift + A`), or pinned as a second column
 - **Workspaces & tab groups** — Organize tabs locally and hibernate an entire workspace
 - **Split view** — Side-by-side view of two tabs in the same workspace without creating extra WebView processes
 - **Context menu** — Right-click tab actions: Sleep tab, Sleep other tabs, Add to group, Close other tabs
@@ -101,20 +102,22 @@ Most modern browsers are powerful, massive, and full of background services. Fra
 - **Reader mode (`Ctrl + Shift + R`)** — Local DOM article extraction with clean typography and exit restore
 - **Bookmarks** — Save current page locally with tags; searchable panel
 - **Local history** — Capped local history with instant client-side search (never uploaded)
-- **Settings gear** — Toggle all privacy and performance options directly from the toolbar
+- **Settings gear** — All privacy and performance options, opened from the multicolour button at the bottom of the rail
 - **Downloads** — Saved to `%USERPROFILE%\Downloads` (name conflicts become
   `name (1).ext`), with progress, cancel, show-in-folder and remove. Programs and
   scripts ask **Keep / Discard** first.
 
 ### UI & Theme
-- Three layouts: top bar (`72px`), docked vertical sidebar, or slim `52px` rail with a floating
-  address bar and rounded page frame
-- Optional Glass UI (translucent toolbar and panels)
+- Frameless window: no title bar and no horizontal tab strip. Minimize, maximize and
+  close sit at the top of the rail
+- A slim `58px` icon rail on the left; web pages float beside it with rounded corners
+- Move the window by dragging empty rail space (double-click to maximize); resize from
+  any edge or corner
+- Menus, panels and the address bar float over the dimmed page
 - Automatic Windows light/dark theme support
-- Flicker-free tab switching and toolbar-hosted overlays
-- Custom Francium orange/navy folded-F logo and Windows executable icon
-- Compact rounded-square toolbar controls, custom CSS tooltips, and a
-  labeled More menu.
+- Optional Glass UI (translucent panels)
+- Custom Francium orange/navy logo and Windows executable icon
+- Custom CSS tooltips and a labeled More menu
 
 ### Feature status
 
@@ -133,7 +136,7 @@ Most modern browsers are powerful, massive, and full of background services. Fra
 
 ## Privacy & Features
 
-All privacy features are **local**. There is no telemetry, no background network traffic, and no remote rule list download. Every setting can be toggled from the **toolbar settings gear** or by editing `%LOCALAPPDATA%\Francium\settings.json`.
+All privacy features are **local**. There is no telemetry, no background network traffic, and no remote rule list download. Every setting can be toggled from the **Settings button on the rail** or by editing `%LOCALAPPDATA%\Francium\settings.json`.
 
 | Setting | Default | What it does |
 |---|---|---------|
@@ -142,9 +145,8 @@ All privacy features are **local**. There is no telemetry, no background network
 | `fingerprint_noise` | `true` | Adds subtle deterministic noise to Canvas, Audio, `hardwareConcurrency`, `deviceMemory`. Does not spoof User-Agent or timezone. |
 | `tab_hibernate_minutes` | `15` | Background tabs idle longer than this are hibernated (reloads URL on wake). Options: `5` / `15` / `30` / never. |
 | `strict_https` | `false` | When `true`, blocks `http://` navigation with a local block page instead of loading. |
-| `vertical_tabs` | `false` | When `true`, the horizontal tab strip is hidden and the vertical tabs/workspaces sidebar is the primary tab UI. |
-| `layout_mode` | `"topbar"` | `topbar`, `sidebar` or `rail`. |
-| `glass_ui` | `false` | Translucent toolbar and panels. |
+| `vertical_tabs` | `false` | When `true`, the tab list is pinned as a `260px` column beside the rail instead of opening as a flyout. |
+| `glass_ui` | `false` | Translucent panels. |
 
 > Changing a setting takes effect on the next page load; the JSON file is written automatically.
 
@@ -221,7 +223,12 @@ Francium uses a small, transparent architecture designed for low overhead:
 - **Shell:** Rust using `tao` (native window/event loop) and `wry` (WebView2 bindings)
 - **Page rendering:** Microsoft Edge **WebView2** (Chromium engine pre-installed on Windows 11)
 - **Tabs:** One WebView2 per tab. Background tabs are hidden or hibernated to reclaim memory.
-- **Toolbar & overlays:** Fixed toolbar WebView2 (`72px`) hosts tabs, address bar, shield popover, vertical sidebar, settings modal, workspaces, and bookmarks/history panels. Opening an overlay temporarily expands the toolbar WebView to full client height so no extra UI process is created.
+- **Rail & overlays:** One UI WebView2 is normally a `58px` rail. Opening a menu, panel
+  or the address bar stretches it over the window and raises it above the pages, so no
+  extra UI process is created.
+- **Window chrome:** `tao` creates an undecorated window; `src/window_chrome.rs` handles
+  resize hit-testing, maximizing to the work area, DWM rounded corners, the frame colours
+  and the rounded page regions (`SetWindowRgn`).
 - **IPC:** JSON messages over `wry` IPC for navigation, tabs, settings, workspace persistence, and shield stats.
 - **Storage (local only):**
   - `%LOCALAPPDATA%\Francium\settings.json`
@@ -244,7 +251,8 @@ Francium uses a small, transparent architecture designed for low overhead:
 |---|---|
 | <kbd>Ctrl</kbd> + <kbd>T</kbd> | New tab |
 | <kbd>Ctrl</kbd> + <kbd>W</kbd> | Close active tab |
-| <kbd>Ctrl</kbd> + <kbd>L</kbd> | Focus address bar and select all |
+| <kbd>Ctrl</kbd> + <kbd>L</kbd> / <kbd>Alt</kbd> + <kbd>D</kbd> | Open the address bar and select all |
+| <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>A</kbd> / <kbd>Ctrl</kbd> + <kbd>K</kbd> | Open the tabs list and search it |
 | <kbd>Ctrl</kbd> + <kbd>Tab</kbd> | Next tab |
 | <kbd>Ctrl</kbd> + <kbd>R</kbd> / <kbd>F5</kbd> | Reload page |
 | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>R</kbd> | Toggle reader mode |
@@ -258,6 +266,10 @@ Francium uses a small, transparent architecture designed for low overhead:
 
 Francium is intentionally minimal and uses WebView2 rather than a patched Chromium engine. Honest limitations:
 
+- **Window edges** — The outer few pixels belong to the window frame, so pages are inset
+  by `8px` even when maximized.
+- **Rounded corners** — Page corners are clipped by a window region, which is not
+  anti-aliased. Rounded outer window corners need Windows 11.
 - **No Chromium extensions** — WebView2 does not expose Chrome extension APIs (`.crx` files are not supported).
 - **No bundled Widevine / DRM** — DRM playback depends on the installed WebView2 runtime and Microsoft licensing.
 - **Passkeys / WebAuthn** — Support depends on the installed WebView2 runtime and Windows.
