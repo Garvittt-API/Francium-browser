@@ -75,26 +75,35 @@
     tab_hibernate_minutes: 15,
     strict_https: false
   };
-  const ROWS = [
-    ["block_ads_trackers", "Block ads and trackers",
-      "Best-effort local rules; page scripts can bypass them"],
-    ["hide_cookie_banners", "Hide cookie banners", "Hide common consent popups automatically"],
-    ["fingerprint_noise", "Fingerprint noise", "Subtle canvas, audio and hardware API noise"],
-    ["glass_ui", "Glass UI", "Frosted, translucent toolbar and panels"],
-    ["layout_mode", "Layout mode", "Where tabs and browser controls live",
-      [["topbar", "Top bar"], ["sidebar", "Vertical sidebar"], ["rail", "Slim rail"]]],
-    ["vertical_tabs", "Vertical tabs", "Dock the tab and workspace sidebar"],
-    ["tab_hibernate_minutes", "Hibernate background tabs", "Release memory held by idle tabs",
-      [["5", "After 5 minutes"], ["15", "After 15 minutes"], ["30", "After 30 minutes"],
-        ["0", "Never"]]],
-    ["strict_https", "Strict HTTPS", "Block insecure HTTP instead of upgrading it"]
+  const HELP = {
+    block_ads_trackers: ["Block ads and trackers", "Best-effort local rules; page scripts can bypass them"],
+    hide_cookie_banners: ["Hide cookie banners", "Hide common consent popups automatically"],
+    fingerprint_noise: ["Fingerprint noise", "Subtle canvas, audio and hardware API noise"],
+    strict_https: ["Strict HTTPS", "Block insecure HTTP instead of upgrading it"],
+    glass_ui: ["Glass UI", "Frosted, translucent toolbar and panels"],
+    layout_mode: ["Layout mode", "Where tabs and browser controls live"],
+    vertical_tabs: ["Vertical tabs", "Dock the tab and workspace sidebar"],
+    tab_hibernate_minutes: ["Hibernate background tabs", "Release memory held by idle tabs"]
+  };
+  const OPTIONS = {
+    layout_mode: [["topbar", "Top bar"], ["sidebar", "Sidebar"], ["rail", "Slim rail"]],
+    tab_hibernate_minutes: [["5", "After 5 minutes"], ["15", "After 15 minutes"],
+      ["30", "After 30 minutes"], ["0", "Never"]]
+  };
+  const GROUPS = [
+    ["Privacy & blocking", ["block_ads_trackers", "hide_cookie_banners", "fingerprint_noise", "strict_https"]],
+    ["Appearance & layout", ["glass_ui", "layout_mode", "vertical_tabs"]],
+    ["Performance", ["tab_hibernate_minutes"]]
   ];
 
   const buildSettings = () => {
     const node = card("settings", "Settings");
     const body = el("div", "card-body");
     const controls = {};
-    for (const [key, label, help, options] of ROWS) {
+    let rows = null;
+    const settingRow = key => {
+      const [label, help] = HELP[key];
+      const options = OPTIONS[key];
       const row = el("div", "setting");
       const copy = el("div", "setting-copy");
       copy.append(el("span", "setting-label", label), el("span", "setting-help", help));
@@ -128,11 +137,18 @@
         row.append(toggle);
         controls[key] = value => toggle.setAttribute("aria-checked", String(Boolean(value)));
       }
-      body.append(row);
+      rows.append(row);
+    };
+    for (const [title, keys] of GROUPS) {
+      const group = el("section", "settings-group");
+      rows = el("div", "settings-rows");
+      group.append(el("h3", "", title), rows);
+      body.append(group);
+      keys.forEach(settingRow);
     }
     const foot = el("footer", "card-foot");
     foot.append(el("span", "", "Saved automatically · Rules run locally"),
-      button("link", "", "Reset defaults", () => {
+      button("pill", "", "Reset defaults", () => {
         for (const [key, value] of Object.entries(DEFAULTS)) send("set-setting", { key, value });
       }));
     node.append(body, foot);
@@ -194,36 +210,43 @@
   };
 
   // ---- Sidebar ------------------------------------------------------------
+  const SPACE_COLORS = ["#2563eb", "#0d9488", "#7c3aed", "#db2777", "#ca8a04", "#059669"];
+  // Stable per name, so a workspace keeps its colour across restarts.
+  const spaceColor = name => name === "Default" ? "#ff5a36"
+    : SPACE_COLORS[[...name].reduce((sum, letter) => sum + letter.codePointAt(0), 0) % SPACE_COLORS.length];
   let sidebarView = null;
   const buildSidebar = () => {
     let state = null;
-    const nav = el("div", "side-nav");
-    for (const [cmd, iconName, tip] of [["back", "back", "Back"], ["forward", "forward", "Forward"],
-      ["reload", "reload", "Reload"], ["home", "home", "Home"]]) {
-      const item = button("tool", iconName, "", () => send(cmd), tip);
-      item.dataset.nav = cmd;
-      nav.append(item);
-    }
-
     const searchBox = el("label", "side-search");
     const search = input("", "Search tabs");
     search.id = "tab-search";
     searchBox.append(icon("search"), search, el("kbd", "", "Ctrl+K"));
 
-    const shieldKpi = el("div", "kpi");
-    const shieldDot = el("i", "dot");
-    const shieldValue = el("strong");
-    shieldKpi.append(shieldDot, el("span", "", "Shield"), shieldValue);
-    const idleKpi = el("div", "kpi");
-    const idleValue = el("strong");
-    idleKpi.append(icon("moon"), el("span", "", "Idle / Hibernated"), idleValue);
+    const badge = (tint, iconName) => {
+      const node = el("span", `badge tint-${tint}`);
+      node.append(icon(iconName));
+      return node;
+    };
+    const kpis = el("div", "kpis");
+    const kpi = (className, tint, iconName, caption) => {
+      const node = el("div", `kpi ${className}`);
+      const copy = el("div");
+      const value = el("strong");
+      copy.append(value, el("span", "", caption));
+      node.append(badge(tint, iconName), copy);
+      kpis.append(node);
+      return value;
+    };
+    const shieldValue = kpi("shield", "green", "shield", "Shield");
+    const idleValue = kpi("idle", "amber", "moon", "idle / asleep");
 
     const quick = el("div", "quick");
-    for (const [cmd, iconName, tip] of [["shield-open", "shield", "Shield"],
-      ["sleep-others", "broom", "Clean up idle tabs"], ["new", "plus", "New tab"]]) {
-      const item = button("quick-card", iconName, "", () => send(cmd), tip);
+    for (const [cmd, iconName, tint, label, tip] of [["shield-open", "shield", "green", "Shield", "Privacy shield"],
+      ["sleep-others", "broom", "blue", "Clean up", "Hibernate idle tabs"],
+      ["new", "plus", "orange", "New tab", "New tab · Ctrl+T"]]) {
+      const item = button("quick-card", "", "", () => send(cmd), tip);
       item.dataset.quick = cmd;
-      item.append(el("i", "dot"));
+      item.append(badge(tint, iconName), el("span", "", label), el("i", "dot"));
       quick.append(item);
     }
 
@@ -259,8 +282,10 @@
 
     const list = el("div", "side-list");
     const foot = el("div", "side-foot");
-    foot.append(button("side-settings", "gear", "Settings", () => send("settings")));
-    sidebar.append(nav, searchBox, shieldKpi, idleKpi, quick, section, creator, list, foot);
+    const orb = button("orb", "", "", () => send("home"), "Home");
+    orb.textContent = "F";
+    foot.append(button("side-settings", "gear", "Settings", () => send("settings")), orb);
+    sidebar.append(searchBox, kpis, quick, section, creator, list, foot);
 
     const tabRow = (tab, showWorkspace) => {
       const row = el("div", "side-tab");
@@ -302,8 +327,12 @@
         const tabs = state.tabs.filter(tab => tab.workspace === workspace);
         const current = workspace === state.active_workspace;
         const row = el("div", current ? "workspace current" : "workspace");
-        const open = button("workspace-open", "layers", workspace,
+        const open = button("workspace-open", "", workspace,
           () => send("workspace-switch", { name: workspace }));
+        const mark = el("span", "space-badge",
+          workspace === "Default" ? "F" : [...workspace][0]?.toLocaleUpperCase() || "W");
+        mark.style.setProperty("--space", spaceColor(workspace));
+        open.prepend(mark);
         open.append(el("span", "count", tabs.length));
         row.append(open);
         if (current) {
@@ -330,12 +359,9 @@
         state = next;
         const blocked = (next.privacy?.ads || 0) + (next.privacy?.trackers || 0) +
           (next.privacy?.banners || 0);
-        shieldDot.classList.toggle("paused", !next.shield_active);
         shieldValue.textContent = next.shield_active ? `${blocked} blocked` : "Paused";
         const idle = next.tabs.filter(tab => tab.dimmed && !tab.hibernated).length;
         idleValue.textContent = `${idle} / ${next.tabs.filter(tab => tab.hibernated).length}`;
-        nav.querySelector('[data-nav="back"]').disabled = !next.can_back;
-        nav.querySelector('[data-nav="forward"]').disabled = !next.can_forward;
         renderList();
       }
     };
@@ -489,8 +515,7 @@
     };
   };
 
-  // ---- Command card (slim rail has no address bar) ------------------------
-  let findMode = false;
+  // ---- Command card (the `command-open` IPC command) ----------------------
   const buildCommand = () => {
     const node = el("section", "card card-command");
     node.id = "command-card";
@@ -513,9 +538,7 @@
     node.append(box, row);
     content.append(node);
     field.addEventListener("keydown", event => {
-      if (event.key !== "Enter" || !field.value.trim()) return;
-      if (findMode) emit("find", { value: field.value, backward: event.shiftKey });
-      else emit("navigate", { value: field.value });
+      if (event.key === "Enter" && field.value.trim()) emit("navigate", { value: field.value });
     });
     return {
       node,
@@ -523,25 +546,10 @@
       update: next => {
         nav.back.disabled = !next.can_back;
         nav.forward.disabled = !next.can_forward;
-        if (node.hidden) {
-          findMode = false;
-          field.placeholder = "Search the web or type an address / !bang";
-          field.value = next.url || "";
-        }
+        if (node.hidden) field.value = next.url || "";
       }
     };
   };
-  window.franciumFocusCommand = find => {
-    const view = views.command;
-    if (!view) return;
-    findMode = Boolean(find);
-    view.field.placeholder = findMode ? "Find in page, then press Enter"
-      : "Search the web or type an address / !bang";
-    if (findMode) view.field.value = "";
-    view.field.focus();
-    view.field.select();
-  };
-
   // ---- Visibility ---------------------------------------------------------
   window.franciumOverlayRender = state => {
     layout = state.layout;

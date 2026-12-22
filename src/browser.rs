@@ -45,8 +45,22 @@ const SWP_SHOWWINDOW: u32 = 0x0040;
 const HWND_TOP: isize = 0;
 const HWND_BOTTOM: isize = 1;
 
+#[link(name = "gdi32")]
+unsafe extern "system" {
+    fn CreateRoundRectRgn(
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+        ellipse_width: i32,
+        ellipse_height: i32,
+    ) -> isize;
+    fn DeleteObject(object: isize) -> i32;
+}
+
 #[link(name = "user32")]
 unsafe extern "system" {
+    fn SetWindowRgn(hwnd: isize, region: isize, redraw: i32) -> i32;
     fn SetWindowPos(
         hwnd: isize,
         insert_after: isize,
@@ -94,6 +108,7 @@ struct Tab {
     zoom: f64,
     bounds: ui::ContentBounds,
     applied_bounds: Option<ui::ViewBounds>,
+    region: Option<WindowRegion>,
     visible: bool,
     blocked_http: Option<String>,
     last_active: Instant,
@@ -670,14 +685,12 @@ impl Browser {
     /// cover an open overlay.
     fn apply_layout(&mut self, window: &Window) -> Result<(), String> {
         let layout = self.layout();
-        if layout == LayoutMode::Rail {
-            self.find_open = false;
-        }
         let content = ui::bounds(window, layout, self.find_open);
         for tab in &mut self.tabs {
             tab.bounds = content;
         }
         self.layout_tab_views()?;
+        self.shape_tab_views(layout, window.scale_factor())?;
 
         let overlay = self.panel.is_overlay();
         let target = ui::shell_bounds(window, layout, overlay, self.find_open);
@@ -688,6 +701,46 @@ impl Browser {
             self.shell_bounds = Some(target);
         }
         set_shell_z_order(&self.shell, overlay)
+    }
+
+    /// The slim rail shows the page as a rounded frame. CSS cannot round a
+    /// native child window, so each page window is clipped with a region.
+    fn shape_tab_views(&mut self, layout: LayoutMode, scale: f64) -> Result<(), String> {
+        let split = self.split_view;
+        for tab in &mut self.tabs {
+            let Some(webview) = &tab.webview else {
+                tab.region = None;
+                continue;
+            };
+            let hwnd = webview.hwnd().0 as isize;
+            let wanted = (layout == LayoutMode::Rail).then(|| {
+                let bounds = match split {
+                    Some(split) if split.first == tab.id => {
+                        tab.bounds.split_bounds(split.ratio, true)
+                    }
+                    Some(split) if split.second == tab.id => {
+                        tab.bounds.split_bounds(split.ratio, false)
+                    }
+                    _ => tab.bounds.view_bounds(),
+                };
+                let (width, height) = bounds.size();
+                WindowRegion {
+                    hwnd,
+                    width: (width * scale).round() as i32,
+                    height: (height * scale).round() as i32,
+                    diameter: (ui::FRAME_RADIUS * 2.0 * scale).round() as i32,
+                }
+            });
+            // A re-created WebView has a new handle and starts unclipped.
+            if tab.region.is_some_and(|region| region.hwnd != hwnd) {
+                tab.region = None;
+            }
+            if tab.region != wanted {
+                set_window_region(hwnd, wanted)?;
+                tab.region = wanted;
+            }
+        }
+        Ok(())
     }
 
     pub fn resize(&mut self, window: &Window) -> Result<(), String> {
@@ -768,12 +821,7 @@ impl Browser {
     }
 
     fn focus_address(&mut self) {
-        if self.layout() == LayoutMode::Rail {
-            // The rail has no address bar, so the command card stands in.
-            self.panel = PanelCommandState::open("command");
-        } else {
-            self.close_panel();
-        }
+        self.close_panel();
         self.pending_scripts
             .push("if(window.franciumFocusAddress)window.franciumFocusAddress();".to_string());
     }
@@ -1061,12 +1109,8 @@ impl Browser {
                 .evaluate_script("window.print();")
                 .map_err(display_error)?,
             "find" | "find-open" if message["value"].is_null() => {
-                if self.layout() == LayoutMode::Rail {
-                    self.panel = PanelCommandState::open("command");
-                } else {
-                    self.close_panel();
-                    self.find_open = true;
-                }
+                self.close_panel();
+                self.find_open = true;
                 self.pending_scripts
                     .push("if(window.showFindBar)window.showFindBar();".to_string());
             }
@@ -1148,6 +1192,7 @@ impl Browser {
             zoom: 1.0,
             bounds,
             applied_bounds: None,
+            region: None,
             visible: false,
             blocked_http: None,
             last_active: Instant::now(),
@@ -1278,6 +1323,7 @@ impl Browser {
             .ok_or_else(|| "Cannot store the recreated tab.".to_string())?;
         tab.webview = Some(webview);
         tab.applied_bounds = Some(target_bounds);
+        tab.region = None;
         Ok(())
     }
 
@@ -1603,6 +1649,7 @@ impl Browser {
         {
             let mut stats = self.session_privacy.value();
             stats["shield_active"] = json!(self.settings.block_ads_trackers);
+            stats["glass_ui"] = json!(self.settings.glass_ui);
             webview
                 .evaluate_script(&format!(
                     "if(window.updateSessionStats)window.updateSessionStats({stats});"
@@ -2789,6 +2836,43 @@ fn load_session(path: &Path) -> Vec<String> {
 
 fn display_error(error: impl std::fmt::Display) -> String {
     error.to_string()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct WindowRegion {
+    hwnd: isize,
+    width: i32,
+    height: i32,
+    diameter: i32,
+}
+
+/// Rounds a child window, or restores its full rectangle when `region` is `None`.
+fn set_window_region(hwnd: isize, region: Option<WindowRegion>) -> Result<(), String> {
+    let handle = match region {
+        // The right and bottom edges of a GDI region are exclusive.
+        Some(region) => unsafe {
+            CreateRoundRectRgn(
+                0,
+                0,
+                region.width + 1,
+                region.height + 1,
+                region.diameter,
+                region.diameter,
+            )
+        },
+        None => 0,
+    };
+    if region.is_some() && handle == 0 {
+        return Err("Cannot create the page frame region.".to_string());
+    }
+    // On success the window owns the region; otherwise it is still ours to free.
+    if unsafe { SetWindowRgn(hwnd, handle, 1) } == 0 {
+        if handle != 0 {
+            unsafe { DeleteObject(handle) };
+        }
+        return Err("Cannot shape the page WebView.".to_string());
+    }
+    Ok(())
 }
 
 fn set_shell_z_order(shell: &WebView, top: bool) -> Result<(), String> {

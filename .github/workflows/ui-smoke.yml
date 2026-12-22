@@ -1,0 +1,70 @@
+name: UI smoke
+
+on:
+  push:
+    branches: [arena/a9467631-francium-browser]
+
+permissions:
+  contents: write # temporary: uploads screenshots as an unreferenced git blob
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: Verify
+        shell: pwsh
+        run: |
+          function Report($level, $title, $text) {
+            $text = ($text | Out-String)
+            if ($text.Length -gt 30000) { $text = $text.Substring($text.Length - 30000) }
+            $text = $text.Replace('%','%25').Replace("`r",'').Replace("`n",'%0A')
+            Write-Host "::$level title=$title::$text"
+          }
+          $failed = $false
+          $fmt = cargo fmt --check 2>&1
+          if ($LASTEXITCODE) { $failed = $true; Report error fmt $fmt } else { Report notice fmt 'cargo fmt --check: ok' }
+          $node = foreach ($f in 'toolbar','browser-overlay','reader','navigation') { node --check "ui/$f.js" 2>&1; "node --check ui/$f.js -> $LASTEXITCODE" }
+          Report notice node $node
+          $test = cargo test 2>&1
+          if ($LASTEXITCODE) { Report error test $test; exit 1 }
+          Report notice test ($test | Select-String 'test result|^test |warning|Running')
+          $build = ./build.ps1 2>&1
+          if ($LASTEXITCODE) { Report error build $build; exit 1 }
+          Report notice build (($build | Select-String 'warning|Built:|Finished') )
+          if ($failed) { exit 1 }
+      - name: Real-input smoke test
+        if: success() || failure()
+        shell: pwsh
+        run: |
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { Write-Host $_ }
+          cargo build --release --features smoke-test --target-dir target\smoke
+          if ($LASTEXITCODE) { exit 1 }
+          $theme = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
+          New-Item $theme -Force | Out-Null
+          $failed = 0
+          foreach ($mode in @(@('dark', 0), @('light', 1))) {
+            Set-ItemProperty $theme AppsUseLightTheme $mode[1] -Type DWord
+            $out = "$env:RUNNER_TEMP\shots\$($mode[0])"
+            ./scripts/ui-smoke.ps1 -Shots $out
+            if ($LASTEXITCODE) { $failed = 1 }
+            $lines = Get-Content "$out\results.txt"
+            $summary = @($lines | Where-Object { $_ -notlike 'PASS*' }) + "passed: $(@($lines | Where-Object { $_ -like 'PASS*' }).Count)"
+            $text = ($summary -join "`n").Replace('%','%25').Replace("`r",'').Replace("`n",'%0A')
+            Write-Host "::notice title=smoke-$($mode[0])::$text"
+          }
+          exit $failed
+      - name: Upload screenshots
+        if: always()
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          Compress-Archive -Path "$env:RUNNER_TEMP\shots\*" -DestinationPath shots.zip
+          $body = @{ encoding = 'base64'; content = [Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\shots.zip")) } | ConvertTo-Json -Compress
+          Set-Content blob.json $body
+          $sha = gh api "repos/$env:GITHUB_REPOSITORY/git/blobs" --input blob.json --jq .sha
+          Write-Host "::notice title=shots-blob::$sha"

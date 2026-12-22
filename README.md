@@ -104,7 +104,8 @@ Most modern browsers are powerful, massive, and full of background services. Fra
   clear, remove, and open-folder actions.
 
 ### UI & Theme
-- Three layouts: top bar (`72px`), docked vertical sidebar, or slim `48px` rail
+- Three layouts: top bar (`72px`), docked vertical sidebar, or slim `52px` rail with a floating
+  address bar and rounded page frame
 - Optional Glass UI (translucent toolbar and panels)
 - Automatic Windows light/dark theme support
 - Flicker-free tab switching and toolbar-hosted overlays

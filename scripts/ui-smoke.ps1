@@ -37,6 +37,7 @@ public static class Native {
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
   [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, ref POINT p);
   [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr h, uint command);
+  [DllImport("user32.dll")] public static extern int GetWindowRgnBox(IntPtr h, out RECT r);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] public static extern bool IsChild(IntPtr parent, IntPtr h);
   [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT p);
@@ -173,6 +174,18 @@ function Test-Closed([string]$name) {
     $closed = Wait-Until { (Get-Shell).H -eq $expected }
     Check "$name returns the toolbar to 72px" $closed "height=$((Get-Shell).H) expected=$expected"
 }
+function Region-Of($page) {
+    $box = New-Object Native+RECT
+    return [Native]::GetWindowRgnBox($page.Handle, [ref]$box)   # 0: no region
+}
+function Px([double]$value) { [int][Math]::Round($value * $script:scale) }
+function Test-Framed([int]$top = 60) {
+    $width, $height = Client-Size
+    Wait-Until {
+        $p = (Get-Pages)[0]
+        $p.X -eq (Px 60) -and $p.Y -eq (Px $top) -and $p.W -eq ($width - (Px 68)) -and $p.H -eq ($height - (Px ($top + 8)))
+    }
+}
 function Read-Settings { Get-Content (Join-Path $data 'Francium\settings.json') -Raw | ConvertFrom-Json }
 
 # ---- Run --------------------------------------------------------------------
@@ -238,6 +251,10 @@ try {
     Check 'glass switch saves glass_ui=true' (Wait-Until { (Read-Settings).glass_ui -eq $true })
     Start-Sleep -Milliseconds 500
     Shot '08-glass-settings'
+    Press @(0x1B)
+    Start-Sleep -Milliseconds 500
+    Shot '08b-glass-newtab'
+    Click '#settings'
     Click '#setting-glass_ui'
     Check 'glass switch saves glass_ui=false' (Wait-Until { (Read-Settings).glass_ui -eq $false })
 
@@ -245,13 +262,37 @@ try {
     Press @(0x23); Press @(0x0D)                    # End, Enter: Slim rail
     Check 'layout select saves rail' (Wait-Until { (Read-Settings).layout_mode -eq 'rail' }) (Read-Settings).layout_mode
     Press @(0x1B)
-    $rail = Wait-Until { (Get-Shell).W -eq [int](48 * $scale) -and (Get-Pages)[0].X -eq [int](48 * $scale) }
-    Check 'rail is 48px and content starts at x=48' $rail "toolbar=$((Get-Shell).W) content.x=$((Get-Pages)[0].X)"
+    Check 'rail frames the page below the address bar' (Test-Framed) "page=$((Get-Pages)[0].X),$((Get-Pages)[0].Y)"
+    $width, $height = Client-Size
+    Check 'rail chrome sits beneath the page and fills the window' ((Get-Shell).W -eq $width -and (Get-Shell).H -eq $height -and (Get-Children)[-1].Handle -eq $shell)
+    Check 'rail page window is clipped to a rounded region' ((Region-Of (Get-Pages)[0]) -ne 0)
     Shot '09-rail'
-    Click '#rail-search'
-    Test-OverlayOpen 'rail search' '#command-input'
-    Shot '10-rail-command'
+
+    $x, $y = Locate '#address'
+    Check 'rail address bar is hit-testable' ([Native]::IsChild($shell, [Native]::WindowFromPoint((Screen-Point $x $y))))
+    Click '#address'
+    foreach ($key in 0x45, 0x58, 0x41, 0x4D, 0x50, 0x4C, 0x45, 0xBE, 0x43, 0x4F, 0x4D) { Press @($key) }
+    Press @(0x0D)
+    Check 'rail address bar navigates' (Wait-Until { (Js 'window.francium.state().url') -like '*example.com*' } 15000) (Js 'window.francium.state().url')
+    Start-Sleep -Seconds 2
+    Shot '09b-rail-website'
+    Check 'rail back button is enabled' (Wait-Until { -not (Js "document.getElementById('back').disabled") })
+    Click '#back'
+    Check 'rail back button returns to New Tab' (Wait-Until { (Js 'window.francium.state().url') -notlike '*example.com*' })
+
+    Click '#shield'
+    Test-OverlayOpen 'rail shield popover' '#shield-popover'
+    Shot '10-rail-shield'
     Press @(0x1B)
+    Check 'Escape returns rail chrome beneath the page' (Wait-Until { (Get-Children)[-1].Handle -eq $shell })
+    Click '#rail-search'
+    Check 'rail search focuses the address bar' (Wait-Until { (Js 'document.activeElement.id') -eq 'address' })
+    Press @(0x11, 0x46)
+    Check 'rail find bar pushes the page down' (Test-Framed 104) "page.y=$((Get-Pages)[0].Y)"
+    Shot '10b-rail-find'
+    Click '#find-close'
+    Check 'rail find closes' (Test-Framed)
+
     Click '#rail-tabs'
     Test-OverlayOpen 'rail tabs' '#sidebar .quick'
     Shot '11-rail-sidebar'
@@ -262,9 +303,10 @@ try {
     Press @(0x24); Press @(0x28); Press @(0x0D)     # Home, Down, Enter: sidebar
     Check 'layout select saves sidebar' (Wait-Until { (Read-Settings).layout_mode -eq 'sidebar' }) (Read-Settings).layout_mode
     Press @(0x1B)
-    $docked = Wait-Until { (Get-Pages)[0].X -eq [int](292 * $scale) }
-    Check 'docked sidebar insets content to x=292' $docked "content.x=$((Get-Pages)[0].X)"
+    $docked = Wait-Until { (Get-Pages)[0].X -eq [int](296 * $scale) }
+    Check 'docked sidebar insets content to x=296' $docked "content.x=$((Get-Pages)[0].X)"
     Check 'docked toolbar sits below the page' ((Get-Children)[-1].Handle -eq $shell)
+    Check 'leaving the rail removes the rounded region' (Wait-Until { (Region-Of (Get-Pages)[0]) -eq 0 })
     Shot '12-docked'
     $before = [int](Js "document.querySelectorAll('.side-tab').length")
     Click '#sidebar [data-quick="new"]'

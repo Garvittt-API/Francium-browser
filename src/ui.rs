@@ -3,8 +3,13 @@ use tao::window::Window;
 use wry::{Rect, dpi::LogicalSize};
 
 pub const TOOLBAR_HEIGHT: f64 = 72.0;
-pub const RAIL_WIDTH: f64 = 48.0;
-pub const SIDEBAR_WIDTH: f64 = 292.0;
+pub const RAIL_WIDTH: f64 = 52.0;
+pub const SIDEBAR_WIDTH: f64 = 296.0;
+/// Slim rail: the floating address bar and the framed page are inset by this.
+pub const FRAME_GAP: f64 = 8.0;
+pub const RAIL_BAR_HEIGHT: f64 = 44.0;
+/// Corner radius of the framed page in the slim rail layout.
+pub const FRAME_RADIUS: f64 = 14.0;
 pub const FIND_HEIGHT: f64 = 44.0;
 
 /// Arrangement of the chrome that stays on screen when no overlay is open.
@@ -108,6 +113,10 @@ pub struct ViewBounds {
 }
 
 impl ViewBounds {
+    pub fn size(self) -> (f64, f64) {
+        (self.width, self.height)
+    }
+
     pub fn rect(self) -> Rect {
         Rect {
             position: tao::dpi::LogicalPosition::new(self.x, self.y).into(),
@@ -171,16 +180,20 @@ pub fn layout_content_bounds(
     find_open: bool,
 ) -> ContentBounds {
     let find = if find_open { FIND_HEIGHT } else { 0.0 };
-    let (x, y) = match layout {
-        LayoutMode::Topbar => (0.0, TOOLBAR_HEIGHT + find),
-        LayoutMode::Sidebar => (SIDEBAR_WIDTH, TOOLBAR_HEIGHT + find),
-        LayoutMode::Rail => (RAIL_WIDTH, 0.0),
+    let (x, y, margin) = match layout {
+        LayoutMode::Topbar => (0.0, TOOLBAR_HEIGHT + find, 0.0),
+        LayoutMode::Sidebar => (SIDEBAR_WIDTH, TOOLBAR_HEIGHT + find, 0.0),
+        LayoutMode::Rail => (
+            RAIL_WIDTH + FRAME_GAP,
+            FRAME_GAP + RAIL_BAR_HEIGHT + FRAME_GAP + find,
+            FRAME_GAP,
+        ),
     };
     ContentBounds {
         x,
         y,
-        width: (width.round() - x).max(0.0),
-        height: (height.round() - y).max(0.0),
+        width: (width.round() - x - margin).max(0.0),
+        height: (height.round() - y - margin).max(0.0),
     }
 }
 
@@ -211,9 +224,10 @@ pub fn toolbar_bounds(width: f64, height: f64, overlay_open: bool) -> ViewBounds
 
 /// Bounds of the single toolbar WebView.
 ///
-/// An open overlay needs the whole client area. So does the docked sidebar,
-/// whose chrome is L-shaped; there the toolbar WebView sits below the pages in
-/// Z-order and the pages cover everything except the chrome.
+/// An open overlay needs the whole client area. So do the docked sidebar, whose
+/// chrome is L-shaped, and the slim rail, which frames the page; there the
+/// toolbar WebView sits below the pages in Z-order and the pages cover
+/// everything except the chrome.
 pub fn layout_shell_bounds(
     width: f64,
     height: f64,
@@ -221,16 +235,8 @@ pub fn layout_shell_bounds(
     overlay_open: bool,
     find_open: bool,
 ) -> ViewBounds {
-    if overlay_open || layout == LayoutMode::Sidebar {
+    if overlay_open || layout != LayoutMode::Topbar {
         return toolbar_bounds(width, height, true);
-    }
-    if layout == LayoutMode::Rail {
-        return ViewBounds {
-            x: 0.0,
-            y: 0.0,
-            width: RAIL_WIDTH,
-            height,
-        };
     }
     let mut bounds = toolbar_bounds(width, height, false);
     if find_open {
@@ -293,13 +299,14 @@ mod tests {
     }
 
     #[test]
-    fn rail_layout_keeps_the_toolbar_beside_the_content() {
+    fn rail_layout_frames_the_page_below_a_floating_bar() {
         let content = layout_content_bounds(1200.0, 800.0, LayoutMode::Rail, false).view_bounds();
         let shell = layout_shell_bounds(1200.0, 800.0, LayoutMode::Rail, false, false);
-        assert_eq!((content.x, content.y), (48.0, 0.0));
-        assert_eq!((content.width, content.height), (1152.0, 800.0));
-        assert_eq!((shell.width, shell.height), (48.0, 800.0));
-        assert_eq!(shell.width, content.x);
+        assert_eq!((content.x, content.y), (60.0, 60.0));
+        assert_eq!((content.width, content.height), (1132.0, 732.0));
+        assert_eq!((shell.width, shell.height), (1200.0, 800.0));
+        let finding = layout_content_bounds(1200.0, 800.0, LayoutMode::Rail, true).view_bounds();
+        assert_eq!((finding.y, finding.height), (104.0, 688.0));
     }
 
     #[test]
@@ -309,14 +316,14 @@ mod tests {
         assert_eq!(
             content.view_bounds(),
             ViewBounds {
-                x: 292.0,
+                x: 296.0,
                 y: 72.0,
-                width: 908.0,
+                width: 904.0,
                 height: 728.0
             }
         );
-        assert_eq!(content.split_bounds(0.5, true).x, 292.0);
-        assert_eq!(content.split_bounds(0.5, false).x, 746.0);
+        assert_eq!(content.split_bounds(0.5, true).x, 296.0);
+        assert_eq!(content.split_bounds(0.5, false).x, 748.0);
         assert_eq!((shell.width, shell.height), (1200.0, 800.0));
     }
 

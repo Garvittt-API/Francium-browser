@@ -65,13 +65,21 @@
     const anchor = target.getBoundingClientRect();
     const size = tooltip.getBoundingClientRect();
     const viewport = document.documentElement;
-    const left = Math.max(2, Math.min(viewport.clientWidth - size.width - 2,
+    // Pages cover the chrome's surroundings, so a tip has to stay inside it.
+    const inSidebar = state?.layout === "sidebar" && !state.panel && target.closest("#sidebar");
+    let left = Math.max(2, Math.min((inSidebar ? 296 : viewport.clientWidth) - size.width - 2,
       anchor.left + (anchor.width - size.width) / 2));
-    // The toolbar WebView can be only 72px tall, so flip above when needed.
     let top = anchor.bottom + 4;
-    if (top + size.height > viewport.clientHeight - 2) top = anchor.top - size.height - 4;
+    if (state?.layout === "rail" && !state.panel && target.closest("#bar")) {
+      // The floating bar has no room above or below: sit beside the control.
+      left = Math.max(2, anchor.left - size.width - 6);
+      top = anchor.top + (anchor.height - size.height) / 2;
+    } else if (top + size.height > (inSidebar || state?.panel ? viewport.clientHeight : state?.find_open ? 116 : 72) - 2) {
+      top = anchor.top - size.height - 4;
+    }
     tooltip.style.left = `${left}px`;
     tooltip.style.top = `${Math.max(2, top)}px`;
+    tooltip.classList.toggle("rail-tip", Boolean(target.closest("#rail")));
     tooltip.classList.add("visible");
   };
   document.addEventListener("pointerover", event => {
@@ -157,18 +165,12 @@
   // ---- Popovers -----------------------------------------------------------
   const placePopover = (popover, anchorId) => {
     if (popover.hidden) return;
-    if (state.layout === "rail") {
-      popover.style.left = "56px";
-      popover.style.right = "auto";
-      popover.style.top = "44px";
-      return;
-    }
     const anchor = $(anchorId).getBoundingClientRect();
     // Sidebar and compact states can hide the anchor, which then measures zero.
     const right = anchor.width ? document.documentElement.clientWidth - anchor.right : 8;
     popover.style.left = "auto";
     popover.style.right = `${Math.max(8, right - 4)}px`;
-    popover.style.top = "70px";
+    popover.style.top = `${anchor.width ? anchor.bottom + 8 : 70}px`;
   };
 
   const renderShield = next => {
@@ -214,10 +216,19 @@
     $("sidebar-toggle").setAttribute("aria-pressed",
       String(panel === "sidebar" || next.layout === "sidebar"));
     for (const [id, name] of [["rail-tabs", "sidebar"], ["rail-shield", "shield"],
-      ["rail-search", "command"], ["rail-downloads", "downloads"],
+      ["rail-downloads", "downloads"],
       ["rail-bookmarks", "bookmarks"], ["rail-settings", "settings"]]) {
       $(id).classList.toggle("current", panel === name);
     }
+
+    const bookmark = $("omni-bookmark");
+    bookmark.hidden = next.is_new_tab;
+    bookmark.classList.toggle("on", Boolean(next.bookmark_active));
+    bookmark.dataset.tip = next.bookmark_active ? "Remove bookmark" : "Bookmark this page";
+    bookmark.setAttribute("aria-label", bookmark.dataset.tip);
+    const reader = $("omni-reader");
+    reader.hidden = next.is_new_tab;
+    reader.classList.toggle("on", Boolean(next.reader_mode));
 
     $("more-reopen").disabled = !next.can_reopen;
     $("more-bookmark").disabled = next.is_new_tab;
@@ -259,10 +270,6 @@
     }
   });
   window.franciumFocusAddress = () => {
-    if (state?.layout === "rail") {
-      window.franciumFocusCommand?.();
-      return;
-    }
     address.focus();
     address.select();
   };
@@ -275,10 +282,6 @@
     send("find-close");
   };
   window.showFindBar = () => {
-    if (state?.layout === "rail") {
-      window.franciumFocusCommand?.(true);
-      return;
-    }
     findbar.hidden = false;
     findInput.focus();
     findInput.select();
@@ -296,13 +299,10 @@
   window.showZoom = zoom => {
     const text = `${Math.round(zoom * 100)}%`;
     clearTimeout(zoomTimer);
-    for (const id of ["zoom-chip", "rail-zoom"]) {
-      $(id).textContent = text;
-      $(id).hidden = false;
-    }
+    $("zoom-chip").textContent = text;
+    $("zoom-chip").hidden = false;
     zoomTimer = setTimeout(() => {
       $("zoom-chip").hidden = true;
-      $("rail-zoom").hidden = true;
     }, 2000);
   };
   window.showNotice = text => {

@@ -7,86 +7,135 @@
   <link rel="icon" type="image/png" href="__LOGO_DATA_URI__">
   <style>
     :root {
-      color-scheme: light dark; --accent:#ff5a36; --green:#22c55e; --bg:#eef0f3; --panel:#fff;
-      --input:#fff; --line:rgba(16,19,26,.11); --text:#171a21; --muted:#5f6673;
+      color-scheme: light dark; --accent:#ff5a36; --green:#22c55e; --base:#eef1f7;
+      --glass:rgba(255,255,255,.78); --line:rgba(15,20,30,.1); --hi:rgba(255,255,255,.85);
+      --text:#151922; --muted:#596173; --shadow:0 14px 36px rgba(30,40,70,.13);
+      --aurora-a:rgba(129,140,248,.28); --aurora-b:rgba(45,212,191,.22); --aurora-c:rgba(251,146,110,.24);
+      --vignette:rgba(40,50,90,.1);
     }
     @media (prefers-color-scheme: dark) {
-      :root { --bg:#0d0f13; --panel:#15181e; --input:#1c2028; --line:rgba(255,255,255,.085);
-        --text:#eef0f4; --muted:#8f96a3; }
+      :root { --base:#0a0c10; --glass:rgba(24,28,36,.72); --line:rgba(255,255,255,.08);
+        --hi:rgba(255,255,255,.07); --text:#eef0f4; --muted:#8f97a8; --shadow:0 18px 44px rgba(0,0,0,.45);
+        --aurora-a:#1b2440; --aurora-b:#0f2a2a; --aurora-c:#3a1a12; --vignette:rgba(0,0,0,.5); }
     }
     * { box-sizing:border-box; }
-    body { margin:0; min-height:100vh; display:grid; place-items:center; background:var(--bg); color:var(--text);
-      font-family:"Segoe UI",system-ui,sans-serif; }
-    main { width:min(560px,calc(100% - 32px)); display:grid; justify-items:center; gap:24px; padding:24px 0; }
-    .brand { display:flex; align-items:center; gap:12px; }
-    .brand img { width:40px; height:40px; object-fit:contain; }
-    .brand span { font-size:30px; font-weight:650; letter-spacing:.2px; }
-    .search { width:100%; height:48px; display:flex; align-items:center; gap:11px; padding:0 18px;
-      border:1px solid var(--line); border-radius:999px; background:var(--input); color:var(--muted);
-      transition:border-color 120ms,box-shadow 120ms; }
-    .search:focus-within { border-color:var(--accent); box-shadow:0 0 0 3px rgba(255,90,54,.2); }
-    .search input { min-width:0; flex:1; height:100%; border:0; outline:0; background:transparent;
-      color:var(--text); font:14px "Segoe UI",system-ui,sans-serif; }
-    svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.7;
-      stroke-linecap:round; stroke-linejoin:round; flex:0 0 auto; }
-    .links { width:100%; display:grid; grid-template-columns:repeat(4,1fr); gap:12px; }
-    .link { height:88px; display:grid; place-items:center; align-content:center; gap:9px; padding:0;
-      border:1px solid var(--line); border-radius:14px; background:var(--panel); color:var(--text);
-      font:12px "Segoe UI",system-ui,sans-serif; cursor:pointer; transition:transform 120ms,border-color 120ms; }
-    .link svg { width:22px; height:22px; color:var(--muted); }
-    .link:hover { transform:translateY(-2px); border-color:rgba(255,90,54,.55); }
-    .link:hover svg { color:var(--accent); }
+    html { background:var(--base); }
+    body { margin:0; min-height:100vh; display:flex; flex-direction:column; align-items:center; color:var(--text);
+      font-family:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif; }
+    /* Ambient backdrop: CSS gradients only, no images. */
+    body::before { content:""; position:fixed; inset:0; z-index:-1; pointer-events:none;
+      background:
+        radial-gradient(ellipse at center, transparent 52%, var(--vignette) 100%),
+        radial-gradient(48% 56% at 18% 14%, var(--aurora-a), transparent 72%),
+        radial-gradient(46% 54% at 86% 30%, var(--aurora-b), transparent 72%),
+        radial-gradient(56% 46% at 52% 104%, var(--aurora-c), transparent 74%); }
+    body.glass { --glass:rgba(255,255,255,.5); }
+    @media (prefers-color-scheme: dark) { body.glass { --glass:rgba(30,36,48,.46); --line:rgba(255,255,255,.12); } }
+    body.glass::before { background:
+      radial-gradient(26% 34% at 28% 32%, rgba(255,112,72,.42), transparent 70%),
+      radial-gradient(30% 40% at 72% 38%, rgba(99,102,241,.44), transparent 70%),
+      radial-gradient(32% 36% at 48% 74%, rgba(20,184,166,.36), transparent 70%),
+      radial-gradient(28% 34% at 88% 84%, rgba(219,39,119,.26), transparent 70%); }
+    main { width:min(704px,calc(100% - 32px)); margin:auto 0; display:flex; flex-direction:column; align-items:center;
+      gap:28px; padding:32px 0 76px; }
+    .brand { display:flex; align-items:center; gap:13px; }
+    .mark { width:44px; height:44px; display:grid; place-items:center; border-radius:12px;
+      background:linear-gradient(145deg,#2b3a72,#131a38); border:1px solid rgba(255,255,255,.14);
+      box-shadow:0 8px 24px rgba(255,90,54,.3), inset 0 1px 0 rgba(255,255,255,.2); }
+    .mark img { width:30px; height:30px; object-fit:contain; }
+    .brand h1 { margin:0; font-size:31px; font-weight:750; letter-spacing:-.03em; }
+    .glassy { border:1px solid var(--line); background:var(--glass); box-shadow:inset 0 1px 0 var(--hi), var(--shadow);
+      backdrop-filter:blur(22px) saturate(160%); }
+    .search { width:100%; max-width:620px; height:50px; display:flex; align-items:center; gap:12px; padding:0 10px 0 19px;
+      border-radius:999px; color:var(--muted); transition:border-color 120ms,box-shadow 120ms; }
+    .search:focus-within { border-color:var(--accent); box-shadow:0 0 0 3px rgba(255,90,54,.22), 0 0 28px rgba(255,90,54,.2); }
+    .search input { min-width:0; flex:1; height:100%; border:0; outline:0; background:transparent; color:var(--text);
+      font:14.5px "Segoe UI",system-ui,sans-serif; }
+    .hint { padding:5px 11px; border:1px solid var(--line); border-radius:999px; font-size:11px; white-space:nowrap; }
+    svg { flex:0 0 auto; }
+    .line { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; }
+    .links { display:flex; flex-wrap:wrap; justify-content:center; gap:12px; }
+    .link { width:104px; height:88px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:9px;
+      padding:0; border:1px solid var(--line); border-radius:16px; background:var(--glass); color:var(--text);
+      box-shadow:inset 0 1px 0 var(--hi), var(--shadow); font:12px "Segoe UI",system-ui,sans-serif; cursor:pointer;
+      transition:transform 120ms,border-color 120ms,box-shadow 120ms; }
+    .link:hover { transform:translateY(-2px); border-color:rgba(255,138,101,.7);
+      box-shadow:inset 0 1px 0 var(--hi), 0 0 0 1px rgba(255,255,255,.12), 0 12px 30px rgba(255,90,54,.25); }
+    .site { width:36px; height:36px; display:grid; place-items:center; border-radius:11px; color:#fff; font-size:19px;
+      font-weight:800; line-height:1; box-shadow:inset 0 1px 0 rgba(255,255,255,.24), 0 4px 10px rgba(0,0,0,.18); }
+    .site svg { width:23px; height:23px; fill:currentColor; }
+    .wiki { background:linear-gradient(145deg,#f8fafc,#d5dae3); color:#14171d; font-family:Georgia,serif; font-weight:700; }
+    .github { background:linear-gradient(145deg,#3b414d,#15181e); }
+    .hn { background:linear-gradient(145deg,#ff8b2b,#f25c05); }
+    .mdn { background:linear-gradient(145deg,#3b82f6,#1e40af); }
+    .youtube { background:linear-gradient(145deg,#ff3b30,#c4000b); }
+    .reddit { background:linear-gradient(145deg,#ff6a2b,#e53d00); }
+    .reddit .face { fill:#e53d00; stroke:#e53d00; }
     .link:focus-visible, summary:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
-    .chips { display:flex; flex-wrap:wrap; justify-content:center; gap:8px; }
-    .chip { display:inline-flex; align-items:center; gap:7px; padding:6px 12px; border:1px solid var(--line);
-      border-radius:999px; background:var(--panel); color:var(--muted); font-size:11px;
-      font-variant-numeric:tabular-nums; }
-    .dot { width:7px; height:7px; border-radius:50%; background:var(--green); }
-    .dot.paused { background:var(--muted); }
-    details { margin-top:-12px; color:var(--muted); font-size:11px; text-align:center; }
-    summary { cursor:pointer; }
-    ol { width:max-content; margin:6px auto 0; padding-left:20px; color:var(--text); text-align:left; }
-    @media (max-width:420px) { .links { grid-template-columns:repeat(2,1fr); } }
+    /* Status dock: one quiet line; the domain list opens above it. */
+    .dock { position:fixed; left:50%; bottom:18px; transform:translateX(-50%); }
+    .dock summary { display:flex; align-items:center; gap:9px; height:34px; padding:0 15px; border-radius:999px; list-style:none;
+      color:var(--muted); font-size:12px; white-space:nowrap; cursor:pointer; font-variant-numeric:tabular-nums; }
+    .dock summary::-webkit-details-marker { display:none; }
+    .dock summary::after { content:""; width:6px; height:6px; margin-left:2px; border:solid currentColor; border-width:1.5px 0 0 1.5px;
+      transform:translateY(2px) rotate(45deg); }
+    .dock[open] summary::after { transform:translateY(-1px) rotate(225deg); }
+    .domains { position:absolute; left:50%; bottom:44px; width:min(300px,calc(100vw - 32px)); transform:translateX(-50%);
+      padding:12px 16px; border-radius:14px; font-size:12px; }
+    .domains p { margin:0 0 6px; color:var(--muted); font-size:10.5px; font-weight:700; letter-spacing:.1em; text-transform:uppercase; }
+    .domains ol { max-height:180px; overflow:auto; margin:0; padding-left:18px; line-height:1.7; overflow-wrap:anywhere; }
+    .dot { width:7px; height:7px; border-radius:50%; background:var(--green); box-shadow:0 0 8px var(--green); }
+    .dot.paused { background:var(--muted); box-shadow:none; }
+    @media (max-height:460px) { main { gap:18px; } .dock { position:static; transform:none; margin:0 0 16px; } }
+    @media (prefers-reduced-motion:reduce) { * { transition:none !important; } }
   </style>
 </head>
 <body>
   <main>
     <div class="brand">
-      <img src="__LOGO_DATA_URI__" alt="">
-      <span>Francium</span>
+      <span class="mark"><img src="__LOGO_DATA_URI__" alt=""></span>
+      <h1>Francium</h1>
     </div>
-    <label class="search">
-      <svg aria-hidden="true" viewBox="0 0 18 18"><circle cx="8" cy="8" r="4.5"/><path d="m11.4 11.4 3.1 3.1"/></svg>
+    <label class="search glassy">
+      <svg class="line" aria-hidden="true" viewBox="0 0 18 18"><circle cx="8" cy="8" r="4.5"/><path d="m11.4 11.4 3.1 3.1"/></svg>
       <input id="search" autocomplete="off" spellcheck="false" aria-label="Search or enter an address"
-        placeholder="Search the web or type !gh, !w, !hn...">
+        placeholder="Search the web or enter an address">
+      <span class="hint">!gh · !w · !hn</span>
     </label>
     <nav class="links" aria-label="Quick links">
       <button class="link" type="button" data-url="https://www.wikipedia.org/">
-        <svg aria-hidden="true" viewBox="0 0 18 18"><path d="M9 4.5C7.5 3.2 5.4 3 2.8 3.5v10.3c2.6-.5 4.7-.3 6.2 1 1.5-1.3 3.6-1.5 6.2-1V3.5C12.6 3 10.5 3.2 9 4.5zM9 4.5v10.3"/></svg>
+        <span class="site wiki" aria-hidden="true">W</span>
         <span>Wikipedia</span>
       </button>
       <button class="link" type="button" data-url="https://github.com/">
-        <svg aria-hidden="true" viewBox="0 0 18 18"><circle cx="5" cy="4.5" r="1.7"/><circle cx="5" cy="13.5" r="1.7"/><circle cx="13" cy="6" r="1.7"/><path d="M5 6.2v5.6M13 7.7c0 2.8-4 2.3-7 4"/></svg>
+        <span class="site github" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 3.500 8.600 6.200a10 10 0 0 1 6.800 0L19 3.500c.6 1.700.6 3.300.2 4.600a7 7 0 0 1 1.3 4.200c0 3.800-2.6 5.600-6 6 .6.700.8 1.400.8 2.400V22h-2v-1.8h-.6V22h-1.4v-1.8h-.6V22h-2v-2c-3 .6-3.700-1.3-4.300-2.200-.4-.6-.9-1-1.4-1.2.9-.5 1.900.1 2.600 1.100.8 1 1.700 1.3 3.100.9.1-.7.4-1.2.8-1.6-3.400-.4-6-2.2-6-6a7 7 0 0 1 1.3-4.200C4.400 6.800 4.400 5.2 5 3.500z"/></svg></span>
         <span>GitHub</span>
       </button>
       <button class="link" type="button" data-url="https://news.ycombinator.com/">
-        <svg aria-hidden="true" viewBox="0 0 18 18"><rect x="2.5" y="2.5" width="13" height="13" rx="2.5"/><path d="m6 5.5 3 4 3-4M9 9.5v3.5"/></svg>
+        <span class="site hn" aria-hidden="true">Y</span>
         <span>Hacker News</span>
       </button>
       <button class="link" type="button" data-url="https://developer.mozilla.org/">
-        <svg aria-hidden="true" viewBox="0 0 18 18"><path d="M6 5.5 2.5 9 6 12.5M12 5.5 15.5 9 12 12.5M10.2 4 7.8 14"/></svg>
+        <span class="site mdn" aria-hidden="true">M</span>
         <span>MDN</span>
       </button>
+      <button class="link" type="button" data-url="https://www.youtube.com/">
+        <span class="site youtube" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9 6.500v11l9-5.5z"/></svg></span>
+        <span>YouTube</span>
+      </button>
+      <button class="link" type="button" data-url="https://www.reddit.com/">
+        <span class="site reddit" aria-hidden="true"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="14.500" rx="8" ry="5.800"/><circle cx="4.600" cy="12" r="2.200"/><circle cx="19.400" cy="12" r="2.200"/><circle cx="17.500" cy="4.800" r="1.700"/><path d="M12 9 13.200 3.600l3.6.9" fill="none" stroke="currentColor" stroke-width="1.400"/><g class="face"><circle cx="9" cy="13.600" r="1.400"/><circle cx="15" cy="13.600" r="1.400"/><path d="M8.800 17c1.900 1.3 4.5 1.3 6.4 0" fill="none" stroke-width="1.200"/></g></svg></span>
+        <span>Reddit</span>
+      </button>
     </nav>
-    <section class="chips" aria-label="Privacy status">
-      <span class="chip"><i class="dot" id="shield-dot"></i><span id="shield-state">Shield active</span></span>
-      <span class="chip" id="session-summary">Session blocked: 0 trackers · 0 ads · 0 banners</span>
-    </section>
-    <details>
-      <summary>Top blocked domains</summary>
-      <ol id="blocked-domains"><li>No blocked requests yet.</li></ol>
-    </details>
   </main>
+  <details class="dock">
+    <summary class="glassy"><i class="dot" id="shield-dot"></i><span id="session-summary">Shield active · 0 blocked</span></summary>
+    <div class="domains glassy">
+      <p>Top blocked domains</p>
+      <ol id="blocked-domains"><li>No blocked requests yet.</li></ol>
+    </div>
+  </details>
   <script>
     (() => {
       const navigate = value => {
@@ -101,10 +150,11 @@
       }
       window.updateSessionStats = stats => {
         const active = stats.shield_active !== false;
-        document.getElementById("shield-state").textContent = active ? "Shield active" : "Shield paused";
+        const blocked = stats.trackers + stats.ads + stats.banners;
+        document.body.classList.toggle("glass", Boolean(stats.glass_ui));
         document.getElementById("shield-dot").classList.toggle("paused", !active);
-        document.getElementById("session-summary").textContent =
-          `Session blocked: ${stats.trackers} trackers · ${stats.ads} ads · ${stats.banners} banners`;
+        const summary = document.getElementById("session-summary");
+        summary.textContent = `${active ? "Shield active" : "Shield paused"} · ${blocked} blocked`;
         const domains = document.getElementById("blocked-domains");
         domains.replaceChildren();
         const entries = stats.domains.length ? stats.domains : [null];
