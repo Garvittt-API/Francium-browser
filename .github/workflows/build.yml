@@ -59,7 +59,7 @@ jobs:
         shell: bash
         run: |
           pip install -q pillow
-          python scripts/ci-sheet-tmp.py 01-start-dark,02-page,23-minimum,31-light,11-find,09-settings sheeta
+          python scripts/ci-sheet-tmp.py 01-start-dark,02-page-dark,23-minimum,31-light,11-find,09-settings sheeta
       - uses: actions/upload-artifact@v4
         if: always()
         with:
