@@ -32,9 +32,7 @@ impl ShieldExceptions {
     }
 
     pub fn contains(&self, origin: &str) -> bool {
-        self.ads.contains(origin)
-            || self.trackers.contains(origin)
-            || self.cookies.contains(origin)
+        self.ads.contains(origin) || self.trackers.contains(origin) || self.cookies.contains(origin)
     }
 
     /// Every excepted origin, sorted, without duplicates.

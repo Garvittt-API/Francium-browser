@@ -30,6 +30,7 @@ jobs:
       - name: run
         shell: pwsh
         run: |
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { "resolution: $_" | Out-File out\status.txt -Append }
           if (Test-Path target\smoke\release\Francium.exe) {
             $script = if (Test-Path scripts\probe.ps1) { 'scripts\probe.ps1' } else { 'scripts\ui-smoke.ps1' }
             & powershell -NoProfile -ExecutionPolicy Bypass -File $script -Shots "$PWD\out\shots" *>&1 | Out-File out\run.log

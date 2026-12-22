@@ -222,18 +222,18 @@ impl Transfers {
         let _ = proxy.send_event(AppEvent::DownloadStarted(
             tab,
             DownloadEntry {
-            id,
-            url,
-            filename,
-            path: Some(path),
-            status: if dangerous {
-                downloads::PENDING
-            } else {
-                downloads::DOWNLOADING
-            }
-            .to_string(),
-            received: 0,
-            total: total.max(0) as u64,
+                id,
+                url,
+                filename,
+                path: Some(path),
+                status: if dangerous {
+                    downloads::PENDING
+                } else {
+                    downloads::DOWNLOADING
+                }
+                .to_string(),
+                received: 0,
+                total: total.max(0) as u64,
             },
         ));
         Ok(())
@@ -293,10 +293,7 @@ fn error_page_script(url: &str, reason: &str) -> String {
     )
 }
 
-pub fn attach_error_page(
-    webview: &WebView,
-    proxy: EventLoopProxy<AppEvent>,
-) -> Result<(), String> {
+pub fn attach_error_page(webview: &WebView, proxy: EventLoopProxy<AppEvent>) -> Result<(), String> {
     let mut token = 0_i64;
     let handler = NavigationCompletedEventHandler::create(Box::new(move |webview, args| {
         let (Some(webview), Some(args)) = (webview, args) else {
@@ -315,7 +312,7 @@ pub fn attach_error_page(
             return Ok(());
         };
         let url = read_string(|value| unsafe { webview.Source(value) })?;
-        let _ = proxy.send_event(AppEvent::LoadFailed(url.clone(), status.0));
+        let _ = proxy.send_event(AppEvent::LoadFailed(status.0));
         let script = HSTRING::from(error_page_script(&url, reason));
         let done = ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(())));
         unsafe { webview.ExecuteScript(&script, &done) }

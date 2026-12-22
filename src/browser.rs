@@ -99,7 +99,7 @@ pub enum AppEvent {
         name: &'static str,
     },
     /// A navigation failed and the error page was shown.
-    LoadFailed(String, i32),
+    LoadFailed(i32),
 }
 
 /// A question shown in the toolbar overlay. Dismissing it gives the safe
@@ -698,7 +698,7 @@ impl Browser {
                 url,
                 name,
             } => self.permission_asked(request, tab, &url, name)?,
-            AppEvent::LoadFailed(_, status) => {
+            AppEvent::LoadFailed(status) => {
                 append_ui_log(&self.ui_log_file, &format!("load-failed:{status}"))?;
             }
         }
@@ -815,13 +815,14 @@ impl Browser {
         for tab in &mut self.tabs {
             if !self.transfers.is_busy(tab.id)
                 && should_hibernate_tab(
-                tab.id == self.active_id,
-                tab.visible,
-                tab.is_new_tab,
-                tab.last_active,
-                now,
-                idle_for,
-            ) && tab.webview.take().is_some()
+                    tab.id == self.active_id,
+                    tab.visible,
+                    tab.is_new_tab,
+                    tab.last_active,
+                    now,
+                    idle_for,
+                )
+                && tab.webview.take().is_some()
             {
                 tab.visible = false;
                 hibernated = true;
@@ -872,11 +873,7 @@ impl Browser {
             let url = webview.url().unwrap_or_default();
             if web_origin(&url).is_some() {
                 let title = native::document_title(webview);
-                tab.title = if title.is_empty() {
-                    url.clone()
-                } else {
-                    title
-                };
+                tab.title = if title.is_empty() { url.clone() } else { title };
                 tab.url = url;
             } else {
                 webview
