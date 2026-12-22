@@ -41,6 +41,16 @@ pub enum AppEvent {
     PageTitle(u64, String),
     UpgradeHttp(u64, String),
     BlockHttp(u64, String),
+    DownloadStarted(String, PathBuf),
+    DownloadCompleted(String, Option<PathBuf>, bool),
+}
+
+#[derive(Clone, Debug)]
+struct DownloadEntry {
+    url: String,
+    filename: String,
+    path: Option<PathBuf>,
+    status: String,
 }
 
 struct Tab {
@@ -52,6 +62,7 @@ struct Tab {
     workspace: String,
     group: Option<String>,
     reader_mode: bool,
+    zoom: f64,
     bounds: ui::ContentBounds,
     applied_bounds: Option<ui::ViewBounds>,
     visible: bool,
@@ -59,6 +70,25 @@ struct Tab {
     last_active: Instant,
     privacy: PrivacyStats,
     webview: Option<WebView>,
+}
+
+impl Tab {
+    fn url_origin(&self) -> Option<String> {
+        let url = Url::parse(&self.url).ok()?;
+        let mut origin = url.origin().ascii_serialization();
+        if origin == "null" {
+            origin.clear();
+        }
+        (!origin.is_empty()).then_some(origin)
+    }
+}
+
+#[derive(Clone, Debug)]
+struct ClosedTab {
+    url: String,
+    title: String,
+    workspace: String,
+    index: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -117,6 +147,7 @@ pub struct Browser {
     shell_width: f64,
     shell_height: f64,
     overlay_open: bool,
+    find_open: bool,
     ui_ready: bool,
     compact_mode: bool,
     focus_mode: bool,
@@ -131,11 +162,16 @@ pub struct Browser {
     groups_file: PathBuf,
     bookmarks_file: PathBuf,
     history_file: PathBuf,
+    zoom_file: PathBuf,
     settings: Settings,
     groups: GroupsState,
     bookmarks: Vec<Bookmark>,
     history: Vec<HistoryEntry>,
+    zoom_origins: BTreeMap<String, f64>,
+    downloads_file: PathBuf,
+    downloads: Vec<DownloadEntry>,
     split_view: Option<SplitView>,
+    closed_tabs: Vec<ClosedTab>,
     fingerprint_seed: u32,
     strict_https: Arc<AtomicBool>,
     session_privacy: PrivacyStats,
@@ -220,10 +256,13 @@ impl Browser {
         let groups_file = data_directory.join("groups.json");
         let bookmarks_file = data_directory.join("bookmarks.json");
         let history_file = data_directory.join("history.json");
+        let zoom_file = data_directory.join("zoom.json");
+        let downloads_file = data_directory.join("downloads.json");
         let settings = load_settings(&settings_file)?;
         let mut groups = load_groups(&groups_file)?;
         let bookmarks = load_bookmarks(&bookmarks_file)?;
         let history = load_history(&history_file)?;
+        let zoom_origins = load_zoom(&zoom_file)?;
         let fingerprint_seed = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|duration| duration.as_nanos() as u32)
@@ -261,6 +300,7 @@ impl Browser {
             shell_width,
             shell_height,
             overlay_open: false,
+            find_open: false,
             ui_ready: false,
             compact_mode: false,
             focus_mode: false,
@@ -275,11 +315,16 @@ impl Browser {
             groups_file,
             bookmarks_file,
             history_file,
+            zoom_file,
             settings,
             groups: groups.clone(),
             bookmarks,
             history,
+            zoom_origins,
+            downloads_file: downloads_file.clone(),
+            downloads: load_downloads(&downloads_file)?,
             split_view: None,
+            closed_tabs: Vec::new(),
             fingerprint_seed,
             strict_https,
             session_privacy: PrivacyStats::default(),
@@ -364,6 +409,15 @@ impl Browser {
                         tab.is_new_tab = false;
                         tab.reader_mode = false;
                         tab.blocked_http = None;
+                        if let Some(zoom) = tab
+                            .url_origin()
+                            .and_then(|origin| self.zoom_origins.get(&origin).copied())
+                        {
+                            tab.zoom = zoom;
+                            if let Some(webview) = &tab.webview {
+                                let _ = webview.zoom(zoom);
+                            }
+                        }
                         update_ui = id == self.active_id;
                     }
                     if let Some(tab) = self.tabs.iter().find(|tab| tab.id == id)
@@ -419,6 +473,34 @@ impl Browser {
                 }
             }
             AppEvent::BlockHttp(id, url) => self.block_http(id, &url)?,
+            AppEvent::DownloadStarted(url, path) => {
+                let filename = path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("download")
+                    .to_string();
+                self.downloads.push(DownloadEntry {
+                    url,
+                    filename,
+                    path: Some(path),
+                    status: "downloading".to_string(),
+                });
+                self.save_downloads()?;
+                self.render()?;
+            }
+            AppEvent::DownloadCompleted(url, path, success) => {
+                if let Some(entry) = self
+                    .downloads
+                    .iter_mut()
+                    .rev()
+                    .find(|entry| entry.url == url)
+                {
+                    entry.path = path;
+                    entry.status = if success { "done" } else { "cancelled" }.to_string();
+                }
+                self.save_downloads()?;
+                self.render()?;
+            }
         }
         Ok(())
     }
@@ -437,13 +519,18 @@ impl Browser {
         let shell_height = ui::logical_height(window);
         let target_shell_height = if self.overlay_open {
             shell_height
+        } else if self.find_open {
+            ui::TOOLBAR_HEIGHT + 44.0
         } else {
             ui::TOOLBAR_HEIGHT
         };
         if self.shell_width != shell_width || self.shell_height != target_shell_height {
-            self.shell
-                .set_bounds(ui::shell_bounds(window, self.overlay_open))
-                .map_err(display_error)?;
+            let bounds = if self.find_open {
+                ui::find_bounds(window)
+            } else {
+                ui::shell_bounds(window, self.overlay_open)
+            };
+            self.shell.set_bounds(bounds).map_err(display_error)?;
             self.shell_width = shell_width;
             self.shell_height = target_shell_height;
         }
@@ -502,6 +589,10 @@ impl Browser {
         self.save_groups()
     }
 
+    fn save_downloads(&self) -> Result<(), String> {
+        save_downloads(&self.downloads_file, &self.downloads)
+    }
+
     fn open_overlay(&mut self, window: &Window) -> Result<(), String> {
         if self.overlay_open {
             return Ok(());
@@ -525,6 +616,30 @@ impl Browser {
             .map_err(display_error)?;
         self.shell_width = ui::logical_width(window);
         self.shell_height = ui::TOOLBAR_HEIGHT;
+        Ok(())
+    }
+
+    fn open_find(&mut self, window: &Window) -> Result<(), String> {
+        self.find_open = true;
+        self.shell
+            .set_bounds(ui::find_bounds(window))
+            .map_err(display_error)?;
+        self.shell_width = ui::logical_width(window);
+        self.shell_height = ui::TOOLBAR_HEIGHT + 44.0;
+        Ok(())
+    }
+
+    fn close_find(&mut self, window: &Window) -> Result<(), String> {
+        self.find_open = false;
+        self.shell
+            .set_bounds(ui::shell_bounds(window, self.overlay_open))
+            .map_err(display_error)?;
+        self.shell_width = ui::logical_width(window);
+        self.shell_height = if self.overlay_open {
+            ui::logical_height(window)
+        } else {
+            ui::TOOLBAR_HEIGHT
+        };
         Ok(())
     }
 
@@ -581,6 +696,18 @@ impl Browser {
             "next" => self.next_tab()?,
             "devtools" => self.devtools(),
             "reader-toggle" => self.toggle_reader()?,
+            "undo-close" => self.undo_close(window)?,
+            "print" => self
+                .active_webview()?
+                .evaluate_script("window.print();")
+                .map_err(display_error)?,
+            "find" => self
+                .shell
+                .evaluate_script("window.openFindBar();")
+                .map_err(display_error)?,
+            "zoom-in" => self.zoom_step(0.1)?,
+            "zoom-out" => self.zoom_step(-0.1)?,
+            "zoom-reset" => self.set_zoom(1.0)?,
             "focus-mode" => {
                 self.compact_mode = !self.compact_mode;
                 if self.compact_mode {
@@ -647,7 +774,38 @@ impl Browser {
             "settings-ready" | "browser-overlay-ready" => {}
             "overlay-open" => self.open_overlay(window)?,
             "overlay-close" => self.close_overlay(window)?,
+            "find-open" => self.open_find(window)?,
+            "find-close" => self.close_find(window)?,
+            "find" => {
+                let query = message["value"].as_str().unwrap_or_default();
+                let backward = message["backward"].as_bool().unwrap_or(false);
+                let script = format!(
+                    "window.find({query:?},false,{backward},true,false,true,false);",
+                    query = query,
+                    backward = backward
+                );
+                self.active_webview()?
+                    .evaluate_script(&script)
+                    .map_err(display_error)?;
+            }
+            "shortcut" => {
+                let command = message["command"].as_str().unwrap_or_default();
+                self.handle_shortcut(command, window)?;
+            }
+            "navigate-new-tab" => {
+                let url = message["value"].as_str().unwrap_or_default();
+                self.create_tab(window, Some(url.to_string()))?;
+                self.active_id = self.tabs.last().map(|tab| tab.id).unwrap_or(self.active_id);
+            }
             "setting" => self.update_setting(&message["key"], &message["value"])?,
+            "undo-close" => self.undo_close(window)?,
+            "print" => self
+                .active_webview()?
+                .evaluate_script("window.print();")
+                .map_err(display_error)?,
+            "zoom-in" => self.zoom_step(0.1)?,
+            "zoom-out" => self.zoom_step(-0.1)?,
+            "zoom-reset" => self.set_zoom(1.0)?,
             "focus-toggle" => {
                 self.focus_mode = !self.focus_mode;
                 if self.focus_mode {
@@ -790,6 +948,7 @@ impl Browser {
             workspace: self.groups.active_workspace.clone(),
             group: None,
             reader_mode: false,
+            zoom: 1.0,
             bounds,
             applied_bounds: None,
             visible: false,
@@ -818,6 +977,9 @@ impl Browser {
         let title_proxy = self.proxy.clone();
         let url_proxy = self.proxy.clone();
         let navigation_proxy = self.proxy.clone();
+        let download_proxy = self.proxy.clone();
+        let download_complete_proxy = self.proxy.clone();
+        let download_block_proxy = download_complete_proxy.clone();
         let strict_https = self.strict_https.clone();
         let builder = WebViewBuilder::new_with_web_context(&mut self.web_context)
             .with_bounds(target_bounds.rect())
@@ -828,7 +990,52 @@ impl Browser {
                 &self.settings,
                 self.fingerprint_seed,
             ))
+            .with_initialization_script(ui::navigation_script())
             .with_initialization_script(ui::reader_script())
+            .with_download_started_handler(move |url, path| {
+                let downloads = std::env::var_os("USERPROFILE")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(std::env::temp_dir)
+                    .join("Downloads");
+                let _ = fs::create_dir_all(&downloads);
+                let filename = path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("download");
+                let mut target = downloads.join(filename);
+                let stem = Path::new(filename)
+                    .file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .unwrap_or("download");
+                let extension = Path::new(filename)
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .unwrap_or("");
+                let mut counter = 1;
+                while target.exists() {
+                    target = downloads.join(format!(
+                        "{stem} ({counter}){ext}",
+                        ext = if extension.is_empty() {
+                            String::new()
+                        } else {
+                            format!(".{extension}")
+                        }
+                    ));
+                    counter += 1;
+                }
+                if is_dangerous_download(filename) {
+                    let _ = download_block_proxy
+                        .send_event(AppEvent::DownloadCompleted(url, None, false));
+                    return false;
+                }
+                *path = target;
+                let _ = download_proxy.send_event(AppEvent::DownloadStarted(url, path.clone()));
+                true
+            })
+            .with_download_completed_handler(move |url, path, success| {
+                let _ = download_complete_proxy
+                    .send_event(AppEvent::DownloadCompleted(url, path, success));
+            })
             .with_ipc_handler({
                 let proxy = self.proxy.clone();
                 move |request| {
@@ -902,6 +1109,17 @@ impl Browser {
         let Some(index) = self.tabs.iter().position(|tab| tab.id == id) else {
             return Ok(());
         };
+        if let Some(tab) = self.tabs.get(index) {
+            push_closed_tab(
+                &mut self.closed_tabs,
+                ClosedTab {
+                    url: tab.url.clone(),
+                    title: tab.title.clone(),
+                    workspace: tab.workspace.clone(),
+                    index,
+                },
+            );
+        }
         if self
             .split_view
             .is_some_and(|split| split.first == id || split.second == id)
@@ -932,6 +1150,51 @@ impl Browser {
         self.save_groups()
     }
 
+    fn undo_close(&mut self, window: &Window) -> Result<(), String> {
+        let Some(closed) = self.closed_tabs.pop() else {
+            return Ok(());
+        };
+        let id = self.create_tab(window, Some(closed.url))?;
+        let index = closed.index.min(self.tabs.len().saturating_sub(1));
+        let tab = self
+            .tabs
+            .pop()
+            .ok_or_else(|| "Cannot restore closed tab.".to_string())?;
+        self.tabs.insert(index, tab);
+        if let Some(tab) = self.tabs.get_mut(index) {
+            tab.title = closed.title;
+            tab.workspace = closed.workspace;
+        }
+        self.active_id = id;
+        Ok(())
+    }
+
+    fn zoom_step(&mut self, step: f64) -> Result<(), String> {
+        let current = self.active_tab()?.zoom;
+        self.set_zoom(current + step)
+    }
+
+    fn set_zoom(&mut self, zoom: f64) -> Result<(), String> {
+        let zoom = clamp_zoom(zoom);
+        let origin = self.active_tab()?.url_origin();
+        if let Some(origin) = origin {
+            self.zoom_origins.insert(origin, zoom);
+            save_zoom(&self.zoom_file, &self.zoom_origins)?;
+        }
+        {
+            let tab = self.active_tab_mut()?;
+            tab.zoom = zoom;
+            tab.webview
+                .as_ref()
+                .ok_or_else(|| "The active tab has no WebView.".to_string())?
+                .zoom(zoom)
+                .map_err(display_error)?;
+        }
+        self.shell
+            .evaluate_script(&format!("window.showZoom({zoom});"))
+            .map_err(display_error)
+    }
+
     fn navigate(&mut self, input: &str) -> Result<(), String> {
         if self.settings.strict_https && is_http_url(input.trim()) {
             return self.block_http(self.active_id, input.trim());
@@ -948,6 +1211,35 @@ impl Browser {
         tab.is_new_tab = false;
         tab.reader_mode = false;
         tab.blocked_http = None;
+        Ok(())
+    }
+
+    fn handle_shortcut(&mut self, command: &str, window: &Window) -> Result<(), String> {
+        match command {
+            "new" => self.new_tab(window)?,
+            "close-active" => self.close_tab(self.active_id, window)?,
+            "focus" => self.focus_address()?,
+            "back" => self.back()?,
+            "forward" => self.forward()?,
+            "reload" => self.reload()?,
+            "next" => self.next_tab()?,
+            "undo-close" => self.undo_close(window)?,
+            "reader-toggle" => self.toggle_reader()?,
+            "print" => self
+                .active_webview()?
+                .evaluate_script("window.print();")
+                .map_err(display_error)?,
+            "focus-mode" => self.compact_mode = !self.compact_mode,
+            "find" => self
+                .shell
+                .evaluate_script("window.openFindBar();")
+                .map_err(display_error)?,
+            "zoom-in" => self.zoom_step(0.1)?,
+            "zoom-out" => self.zoom_step(-0.1)?,
+            "zoom-reset" => self.set_zoom(1.0)?,
+            "devtools" => self.devtools(),
+            _ => {}
+        }
         Ok(())
     }
 
@@ -1109,6 +1401,11 @@ impl Browser {
             "bookmark_active": self.bookmarks.iter().any(|bookmark| bookmark.url == active.url),
             "reader_mode": active.reader_mode,
             "split": self.split_view.is_some(),
+            "downloads": self.downloads.iter().rev().take(50).map(|entry| json!({
+                "filename": entry.filename,
+                "url": entry.url,
+                "status": entry.status,
+            })).collect::<Vec<_>>(),
             "tabs": self.tabs.iter().map(|tab| {
                 json!({
                     "id": tab.id,
@@ -1647,6 +1944,105 @@ fn should_hibernate_tab(
         && !is_visible
         && !is_new_tab
         && now.saturating_duration_since(last_active) >= idle_for
+}
+
+fn push_closed_tab(stack: &mut Vec<ClosedTab>, tab: ClosedTab) {
+    stack.push(tab);
+    if stack.len() > 10 {
+        stack.remove(0);
+    }
+}
+
+fn clamp_zoom(zoom: f64) -> f64 {
+    if !zoom.is_finite() {
+        return 1.0;
+    }
+    ((zoom * 10.0).round() / 10.0).clamp(0.5, 2.0)
+}
+
+fn load_zoom(path: &Path) -> Result<BTreeMap<String, f64>, String> {
+    if !path.exists() {
+        return Ok(BTreeMap::new());
+    }
+    let content = fs::read_to_string(path)
+        .map_err(|error| format!("Cannot read {}: {error}", path.display()))?;
+    let value = serde_json::from_str::<Value>(&content)
+        .map_err(|error| format!("Cannot parse {}: {error}", path.display()))?;
+    let mut result = BTreeMap::new();
+    if let Some(object) = value.as_object() {
+        for (origin, zoom) in object {
+            if let Some(zoom) = zoom.as_f64() {
+                result.insert(origin.clone(), clamp_zoom(zoom));
+            }
+        }
+    }
+    Ok(result)
+}
+
+fn save_zoom(path: &Path, zooms: &BTreeMap<String, f64>) -> Result<(), String> {
+    save_json_file(
+        path,
+        &serde_json::to_value(zooms).map_err(|error| error.to_string())?,
+    )
+}
+
+fn load_downloads(path: &Path) -> Result<Vec<DownloadEntry>, String> {
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
+    let content = fs::read_to_string(path)
+        .map_err(|error| format!("Cannot read {}: {error}", path.display()))?;
+    let value = serde_json::from_str::<Value>(&content)
+        .map_err(|error| format!("Cannot parse {}: {error}", path.display()))?;
+    let entries = value
+        .get("downloads")
+        .and_then(Value::as_array)
+        .ok_or_else(|| format!("downloads in {} must be an array.", path.display()))?;
+    Ok(entries
+        .iter()
+        .filter_map(|entry| {
+            Some(DownloadEntry {
+                url: entry.get("url")?.as_str()?.to_string(),
+                filename: entry.get("filename")?.as_str()?.to_string(),
+                path: entry.get("path").and_then(Value::as_str).map(PathBuf::from),
+                status: entry
+                    .get("status")
+                    .and_then(Value::as_str)
+                    .unwrap_or("cancelled")
+                    .to_string(),
+            })
+        })
+        .take(50)
+        .collect())
+}
+
+fn save_downloads(path: &Path, downloads: &[DownloadEntry]) -> Result<(), String> {
+    let entries = downloads
+        .iter()
+        .rev()
+        .take(50)
+        .map(|entry| {
+            json!({
+                "url": entry.url,
+                "filename": entry.filename,
+                "path": entry.path.as_ref().map(|path| path.to_string_lossy()),
+                "status": entry.status,
+            })
+        })
+        .collect::<Vec<_>>();
+    save_json_file(path, &json!({"downloads": entries}))
+}
+
+fn is_dangerous_download(filename: &str) -> bool {
+    let extension = Path::new(filename)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    matches!(
+        extension.as_str(),
+        "exe" | "msi" | "bat" | "cmd" | "com" | "scr" | "ps1" | "vbs" | "js" | "jar" | "reg"
+    )
 }
 
 fn parse_input(input: &str) -> String {
@@ -2245,6 +2641,41 @@ mod tests {
         assert!(validate_split_ratio(0.1).is_err());
         assert!(validate_split_ratio(0.9).is_err());
         assert!(validate_split_ratio(f64::NAN).is_err());
+    }
+
+    #[test]
+    fn closed_tab_ring_buffer_keeps_last_ten() {
+        let mut stack = Vec::new();
+        for index in 0..12 {
+            push_closed_tab(
+                &mut stack,
+                ClosedTab {
+                    url: format!("https://example.test/{index}"),
+                    title: String::new(),
+                    workspace: "Default".to_string(),
+                    index,
+                },
+            );
+        }
+        assert_eq!(stack.len(), 10);
+        assert_eq!(stack.first().unwrap().index, 2);
+        assert_eq!(stack.last().unwrap().index, 11);
+    }
+
+    #[test]
+    fn zoom_steps_clamp_and_round() {
+        assert_eq!(clamp_zoom(1.0 + 0.1), 1.1);
+        assert_eq!(clamp_zoom(2.5), 2.0);
+        assert_eq!(clamp_zoom(0.1), 0.5);
+        assert_eq!(clamp_zoom(f64::NAN), 1.0);
+    }
+
+    #[test]
+    fn download_extension_check_is_case_insensitive_and_conservative() {
+        assert!(is_dangerous_download("setup.EXE"));
+        assert!(is_dangerous_download("script.ps1"));
+        assert!(!is_dangerous_download("document.pdf"));
+        assert!(!is_dangerous_download("archive.exe.zip"));
     }
 
     #[test]

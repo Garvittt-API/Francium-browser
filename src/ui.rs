@@ -89,6 +89,7 @@ const TOOLBAR_SCRIPT: &str = include_str!("../ui/toolbar.js");
 const NEWTAB_TEMPLATE: &str = include_str!("../ui/newtab.html");
 const BROWSER_OVERLAY_SCRIPT: &str = include_str!("../ui/browser-overlay.js");
 const READER_SCRIPT: &str = include_str!("../ui/reader.js");
+const NAVIGATION_SCRIPT: &str = include_str!("../ui/navigation.js");
 const NEWTAB_LOGO_DATA_URI: &str = include_str!("../ui/logo-data-uri.txt");
 
 pub fn toolbar_html() -> String {
@@ -104,6 +105,10 @@ pub fn newtab_html() -> String {
 
 pub fn reader_script() -> &'static str {
     READER_SCRIPT
+}
+
+pub fn navigation_script() -> &'static str {
+    NAVIGATION_SCRIPT
 }
 
 pub fn newtab_favicon() -> &'static str {
@@ -149,6 +154,13 @@ pub fn toolbar_bounds(width: f64, height: f64, overlay_open: bool) -> ViewBounds
 
 pub fn shell_bounds(window: &Window, overlay_open: bool) -> Rect {
     toolbar_bounds(logical_width(window), logical_height(window), overlay_open).rect()
+}
+
+pub fn find_bounds(window: &Window) -> Rect {
+    Rect {
+        position: tao::dpi::LogicalPosition::new(0.0, 0.0).into(),
+        size: LogicalSize::new(logical_width(window), TOOLBAR_HEIGHT + 44.0).into(),
+    }
 }
 
 pub fn command(raw: &str) -> Option<Value> {

@@ -16,6 +16,13 @@
   const shieldStatus = document.getElementById("shield-status");
   const shieldStatusDot = document.getElementById("shield-status-dot");
   const shieldSettings = document.getElementById("shield-settings");
+  const findbar = document.getElementById("findbar");
+  const findInput = document.getElementById("find-input");
+  const findCount = document.getElementById("find-count");
+  const zoomChip = document.getElementById("zoom-chip");
+  const downloadsPanel = document.getElementById("downloads-panel");
+  const downloadList = document.getElementById("download-list");
+  let zoomTimer = 0;
   let latestState = null;
 
   const applyTheme = () => {
@@ -67,6 +74,19 @@
       closeShield();
     }
     updateShield(state.privacy, state.shield_active);
+    downloadList.replaceChildren();
+    for (const download of state.downloads || []) {
+      const row = document.createElement("div");
+      row.className = "download-row";
+      const name = document.createElement("strong");
+      name.textContent = download.filename;
+      const source = document.createElement("span");
+      source.textContent = download.url;
+      const status = document.createElement("span");
+      status.textContent = download.status;
+      row.append(name, source, status);
+      downloadList.append(row);
+    }
     tabs.replaceChildren();
     const workspaceTabs = state.tabs.filter(tab => tab.workspace === state.active_workspace);
     let displayedTabs = state.focus_mode
@@ -164,6 +184,47 @@
   readerButton.onclick = () => post({ cmd: "reader-toggle" });
   focusButton.onclick = () => post({ cmd: "focus-toggle" });
   document.getElementById("devtools").onclick = () => post({ cmd: "devtools" });
+  document.getElementById("downloads").onclick = () => {
+    downloadsPanel.hidden = !downloadsPanel.hidden;
+  };
+  document.getElementById("downloads-close").onclick = () => {
+    downloadsPanel.hidden = true;
+  };
+
+  const closeFind = () => {
+    findbar.hidden = true;
+    findCount.textContent = "";
+    post({ cmd: "find-close" });
+  };
+  const runFind = backward => {
+    const query = findInput.value;
+    if (!query) return;
+    post({ cmd: "find", value: query, backward });
+  };
+  window.openFindBar = () => {
+    findbar.hidden = false;
+    post({ cmd: "find-open" });
+    findInput.focus();
+    findInput.select();
+  };
+  window.showZoom = zoom => {
+    clearTimeout(zoomTimer);
+    zoomChip.textContent = `${Math.round(zoom * 100)}%`;
+    zoomChip.hidden = false;
+    zoomTimer = setTimeout(() => { zoomChip.hidden = true; }, 2000);
+  };
+  findInput.addEventListener("keydown", event => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      runFind(event.shiftKey);
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      closeFind();
+    }
+  });
+  document.getElementById("find-prev").onclick = () => runFind(true);
+  document.getElementById("find-next").onclick = () => runFind(false);
+  document.getElementById("find-close").onclick = closeFind;
 
   address.addEventListener("keydown", event => {
     if (event.key === "Enter") {
@@ -181,8 +242,14 @@
     const key = event.key.toLowerCase();
     if (event.ctrlKey && key === "t") { event.preventDefault(); post({ cmd: "new" }); }
     else if (event.ctrlKey && key === "w") { event.preventDefault(); post({ cmd: "close-active" }); }
+    else if (event.ctrlKey && event.shiftKey && key === "t") { event.preventDefault(); post({ cmd: "undo-close" }); }
     else if (event.ctrlKey && key === "l") { event.preventDefault(); address.focus(); address.select(); }
     else if (event.ctrlKey && event.key === "tab") { event.preventDefault(); post({ cmd: "next" }); }
+    else if (event.ctrlKey && key === "f") { event.preventDefault(); window.openFindBar(); }
+    else if (event.ctrlKey && key === "p") { event.preventDefault(); post({ cmd: "print" }); }
+    else if (event.ctrlKey && (key === "+" || key === "=")) { event.preventDefault(); post({ cmd: "zoom-in" }); }
+    else if (event.ctrlKey && key === "-") { event.preventDefault(); post({ cmd: "zoom-out" }); }
+    else if (event.ctrlKey && key === "0") { event.preventDefault(); post({ cmd: "zoom-reset" }); }
     else if (event.ctrlKey && event.shiftKey && key === "r") { event.preventDefault(); post({ cmd: "reader-toggle" }); }
     else if (event.ctrlKey && key === "r") { event.preventDefault(); post({ cmd: "reload" }); }
     else if (event.altKey && event.key === "arrowleft") { event.preventDefault(); post({ cmd: "back" }); }

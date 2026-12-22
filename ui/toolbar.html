@@ -26,6 +26,9 @@
       <button class="navbtn optional" id="library" title="Bookmarks and history" aria-label="Bookmarks and history">
         <svg aria-hidden="true" viewBox="0 0 18 18"><path d="M3 3.5h12v11H3zM6 6h6M6 9h6M6 12h4"/></svg>
       </button>
+      <button class="navbtn optional" id="downloads" title="Downloads" aria-label="Downloads">
+        <svg aria-hidden="true" viewBox="0 0 18 18"><path d="M9 2v9m-4-4 4 4 4-4M3 15h12"/></svg>
+      </button>
       <button class="navbtn optional" id="reader" title="Reader mode" aria-label="Reader mode" aria-pressed="false">
         <svg aria-hidden="true" viewBox="0 0 18 18"><path d="M3 3.5h12v11H3zM6 6.5h6M6 9h6M6 11.5h4"/></svg>
       </button>
@@ -51,6 +54,18 @@
       <button id="shield-settings" type="button">Settings</button>
     </footer>
   </section>
+  <section id="downloads-panel" hidden aria-label="Downloads">
+    <header><strong>Downloads</strong><button id="downloads-close" type="button">×</button></header>
+    <div id="download-list"></div>
+  </section>
+  <section id="findbar" hidden aria-label="Find in page">
+    <input id="find-input" autocomplete="off" placeholder="Find in page">
+    <span id="find-count" aria-live="polite"></span>
+    <button id="find-prev" type="button" title="Previous match" aria-label="Previous match">↑</button>
+    <button id="find-next" type="button" title="Next match" aria-label="Next match">↓</button>
+    <button id="find-close" type="button" title="Close find" aria-label="Close find">×</button>
+  </section>
+  <span id="zoom-chip" hidden aria-live="polite"></span>
   <script>
 // __BROWSER_OVERLAY_SCRIPT__
   </script>
