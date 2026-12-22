@@ -20,6 +20,9 @@ jobs:
           New-Item -ItemType Directory -Path out -Force | Out-Null
           cargo fmt --check *>&1 | Out-File out\fmt.log
           "fmt=$LASTEXITCODE" | Out-File out\status.txt -Append
+          cargo fmt
+          New-Item -ItemType Directory -Path out\formatted -Force | Out-Null
+          Copy-Item src\*.rs out\formatted
           cargo test *>&1 | Out-File out\test.log
           "test=$LASTEXITCODE" | Out-File out\status.txt -Append
           cargo build --release --features smoke-test --target-dir target\smoke *>&1 | Out-File out\build.log

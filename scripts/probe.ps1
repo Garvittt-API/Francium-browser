@@ -204,7 +204,7 @@ function Go([string]$url) {
 }
 try {
     $process = Start-Process -FilePath $Exe -PassThru
-    [void](Wait-Until { $process.Refresh(); $process.MainWindowHandle -ne [IntPtr]::Zero } 30000)
+    [void](Wait-Until { $process.Refresh(); $process.MainWindowHandle -ne [IntPtr]::Zero -and $process.MainWindowTitle -eq 'Francium' } 30000)
     $script:window = $process.MainWindowHandle
     [void][Native]::MoveWindow($window, 0, 0, 1200, 800, $true)
     [void][Native]::SetForegroundWindow($window)
@@ -217,9 +217,10 @@ try {
         $false
     } 30000)
     $script:scale = [double](Js 'window.devicePixelRatio')
-    Start-Sleep 2
+    [void][Native]::MoveWindow($window, 0, 0, 1200, 800, $true)
+    Start-Sleep 3
     $script:shell = (Get-Children | Where-Object { [Math]::Abs($_.H - 72 * $scale) -le 1 } | Select-Object -First 1).Handle
-
+    Note "window=$window shell=$shell scale=$scale children=$((Get-Children | ForEach-Object { "$($_.W)x$($_.H)" }) -join ' ')"
     Go 'https://permission.site'
     Start-Sleep 6
     Shot 'p0-permission'
