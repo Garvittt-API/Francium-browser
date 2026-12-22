@@ -3,9 +3,42 @@ use tao::window::Window;
 use wry::{Rect, dpi::LogicalSize};
 
 pub const TOOLBAR_HEIGHT: f64 = 72.0;
+pub const RAIL_WIDTH: f64 = 48.0;
+pub const SIDEBAR_WIDTH: f64 = 292.0;
+pub const FIND_HEIGHT: f64 = 44.0;
+
+/// Arrangement of the chrome that stays on screen when no overlay is open.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum LayoutMode {
+    #[default]
+    Topbar,
+    Sidebar,
+    Rail,
+}
+
+impl LayoutMode {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "topbar" => Some(Self::Topbar),
+            "sidebar" => Some(Self::Sidebar),
+            "rail" => Some(Self::Rail),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Topbar => "topbar",
+            Self::Sidebar => "sidebar",
+            Self::Rail => "rail",
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ContentBounds {
+    x: f64,
+    y: f64,
     width: f64,
     height: f64,
 }
@@ -37,8 +70,8 @@ fn toolbar_bounds_switch_between_normal_and_full_overlay() {
 impl ContentBounds {
     pub fn view_bounds(self) -> ViewBounds {
         ViewBounds {
-            x: 0.0,
-            y: TOOLBAR_HEIGHT,
+            x: self.x,
+            y: self.y,
             width: self.width,
             height: self.height,
         }
@@ -50,15 +83,15 @@ impl ContentBounds {
             .clamp(1.0, (self.width - 1.0).max(1.0));
         if left {
             ViewBounds {
-                x: 0.0,
-                y: TOOLBAR_HEIGHT,
+                x: self.x,
+                y: self.y,
                 width: left_width,
                 height: self.height,
             }
         } else {
             ViewBounds {
-                x: left_width,
-                y: TOOLBAR_HEIGHT,
+                x: self.x + left_width,
+                y: self.y,
                 width: (self.width - left_width).max(1.0),
                 height: self.height,
             }
@@ -87,16 +120,16 @@ const TOOLBAR_TEMPLATE: &str = include_str!("../ui/toolbar.html");
 const TOOLBAR_STYLES: &str = include_str!("../ui/styles.css");
 const TOOLBAR_SCRIPT: &str = include_str!("../ui/toolbar.js");
 const NEWTAB_TEMPLATE: &str = include_str!("../ui/newtab.html");
-const BROWSER_OVERLAY_SCRIPT: &str = include_str!("../ui/browser-overlay.js");
+const OVERLAY_SCRIPT: &str = include_str!("../ui/browser-overlay.js");
 const READER_SCRIPT: &str = include_str!("../ui/reader.js");
 const NAVIGATION_SCRIPT: &str = include_str!("../ui/navigation.js");
 const NEWTAB_LOGO_DATA_URI: &str = include_str!("../ui/logo-data-uri.txt");
 
 pub fn toolbar_html() -> String {
     TOOLBAR_TEMPLATE
-        .replace("/* __TOOLBAR_STYLES__ */", TOOLBAR_STYLES)
-        .replace("// __BROWSER_OVERLAY_SCRIPT__", BROWSER_OVERLAY_SCRIPT)
-        .replace("// __TOOLBAR_SCRIPT__", TOOLBAR_SCRIPT)
+        .replace("/* __FRANCIUM_CSS__ */", TOOLBAR_STYLES)
+        .replace("/* __FRANCIUM_TOOLBAR_JS__ */", TOOLBAR_SCRIPT)
+        .replace("/* __FRANCIUM_OVERLAY_JS__ */", OVERLAY_SCRIPT)
 }
 
 pub fn newtab_html() -> String {
@@ -115,15 +148,39 @@ pub fn newtab_favicon() -> &'static str {
     NEWTAB_LOGO_DATA_URI.trim()
 }
 
-pub fn bounds(window: &Window) -> ContentBounds {
-    let size = window.inner_size().to_logical::<f64>(window.scale_factor());
-    content_bounds(size.width, size.height)
+pub fn bounds(window: &Window, layout: LayoutMode, find_open: bool) -> ContentBounds {
+    layout_content_bounds(
+        logical_width(window),
+        logical_height(window),
+        layout,
+        find_open,
+    )
 }
 
+#[cfg(test)]
 fn content_bounds(width: f64, height: f64) -> ContentBounds {
+    layout_content_bounds(width, height, LayoutMode::Topbar, false)
+}
+
+/// The region left for web pages once the persistent chrome is subtracted.
+/// Overlays do not change it: they are stacked above the pages instead.
+pub fn layout_content_bounds(
+    width: f64,
+    height: f64,
+    layout: LayoutMode,
+    find_open: bool,
+) -> ContentBounds {
+    let find = if find_open { FIND_HEIGHT } else { 0.0 };
+    let (x, y) = match layout {
+        LayoutMode::Topbar => (0.0, TOOLBAR_HEIGHT + find),
+        LayoutMode::Sidebar => (SIDEBAR_WIDTH, TOOLBAR_HEIGHT + find),
+        LayoutMode::Rail => (RAIL_WIDTH, 0.0),
+    };
     ContentBounds {
-        width: width.round(),
-        height: (height.round() - TOOLBAR_HEIGHT).max(0.0),
+        x,
+        y,
+        width: (width.round() - x).max(0.0),
+        height: (height.round() - y).max(0.0),
     }
 }
 
@@ -152,15 +209,49 @@ pub fn toolbar_bounds(width: f64, height: f64, overlay_open: bool) -> ViewBounds
     }
 }
 
-pub fn shell_bounds(window: &Window, overlay_open: bool) -> Rect {
-    toolbar_bounds(logical_width(window), logical_height(window), overlay_open).rect()
+/// Bounds of the single toolbar WebView.
+///
+/// An open overlay needs the whole client area. So does the docked sidebar,
+/// whose chrome is L-shaped; there the toolbar WebView sits below the pages in
+/// Z-order and the pages cover everything except the chrome.
+pub fn layout_shell_bounds(
+    width: f64,
+    height: f64,
+    layout: LayoutMode,
+    overlay_open: bool,
+    find_open: bool,
+) -> ViewBounds {
+    if overlay_open || layout == LayoutMode::Sidebar {
+        return toolbar_bounds(width, height, true);
+    }
+    if layout == LayoutMode::Rail {
+        return ViewBounds {
+            x: 0.0,
+            y: 0.0,
+            width: RAIL_WIDTH,
+            height,
+        };
+    }
+    let mut bounds = toolbar_bounds(width, height, false);
+    if find_open {
+        bounds.height += FIND_HEIGHT;
+    }
+    bounds
 }
 
-pub fn find_bounds(window: &Window) -> Rect {
-    Rect {
-        position: tao::dpi::LogicalPosition::new(0.0, 0.0).into(),
-        size: LogicalSize::new(logical_width(window), TOOLBAR_HEIGHT + 44.0).into(),
-    }
+pub fn shell_bounds(
+    window: &Window,
+    layout: LayoutMode,
+    overlay_open: bool,
+    find_open: bool,
+) -> ViewBounds {
+    layout_shell_bounds(
+        logical_width(window),
+        logical_height(window),
+        layout,
+        overlay_open,
+        find_open,
+    )
 }
 
 pub fn command(raw: &str) -> Option<Value> {
@@ -187,6 +278,54 @@ mod tests {
         assert!(!newtab.contains("__LOGO_DATA_URI__"));
         assert!(!toolbar_html().contains("ntp"));
         assert!(toolbar_html().contains("strict_https"));
+    }
+
+    #[test]
+    fn toolbar_html_injects_every_asset_and_has_no_native_tooltips() {
+        let html = toolbar_html();
+        assert!(!html.contains("__FRANCIUM_"));
+        assert!(html.contains("showFranciumSettings"));
+        assert!(html.contains("showFranciumDownloads"));
+        assert!(html.contains("showFranciumSidebar"));
+        assert!(html.contains("closeFranciumOverlay"));
+        assert!(!html.contains(" title=\""));
+        assert!(!newtab_html().contains(" title=\""));
+    }
+
+    #[test]
+    fn rail_layout_keeps_the_toolbar_beside_the_content() {
+        let content = layout_content_bounds(1200.0, 800.0, LayoutMode::Rail, false).view_bounds();
+        let shell = layout_shell_bounds(1200.0, 800.0, LayoutMode::Rail, false, false);
+        assert_eq!((content.x, content.y), (48.0, 0.0));
+        assert_eq!((content.width, content.height), (1152.0, 800.0));
+        assert_eq!((shell.width, shell.height), (48.0, 800.0));
+        assert_eq!(shell.width, content.x);
+    }
+
+    #[test]
+    fn sidebar_layout_insets_content_and_covers_the_client_area() {
+        let content = layout_content_bounds(1200.0, 800.0, LayoutMode::Sidebar, false);
+        let shell = layout_shell_bounds(1200.0, 800.0, LayoutMode::Sidebar, false, false);
+        assert_eq!(
+            content.view_bounds(),
+            ViewBounds {
+                x: 292.0,
+                y: 72.0,
+                width: 908.0,
+                height: 728.0
+            }
+        );
+        assert_eq!(content.split_bounds(0.5, true).x, 292.0);
+        assert_eq!(content.split_bounds(0.5, false).x, 746.0);
+        assert_eq!((shell.width, shell.height), (1200.0, 800.0));
+    }
+
+    #[test]
+    fn find_bar_pushes_content_down_instead_of_hiding_behind_it() {
+        let content = layout_content_bounds(1200.0, 800.0, LayoutMode::Topbar, true).view_bounds();
+        let shell = layout_shell_bounds(1200.0, 800.0, LayoutMode::Topbar, false, true);
+        assert_eq!(content.y, 116.0);
+        assert_eq!(shell.height, content.y);
     }
 
     #[test]

@@ -1,275 +1,357 @@
 (() => {
-  window.ipc.postMessage(JSON.stringify({ cmd:"ui-toolbar-start" }));
-  const post = message => {
-    window.ipc.postMessage(JSON.stringify(message));
-    window.ipc.postMessage(JSON.stringify({ cmd:"ui-click", control:message.cmd }));
+  const $ = id => document.getElementById(id);
+  const raw = message => window.ipc?.postMessage(JSON.stringify(message));
+  // `emit` is for keyboard and programmatic messages; `send` also records the click.
+  const emit = (cmd, extra) => raw({ cmd, ...extra });
+  const send = (cmd, extra) => {
+    emit(cmd, extra);
+    raw({ cmd: "ui-log", message: `click:${cmd}` });
   };
-  const address = document.getElementById("address");
-  const tabs = document.getElementById("tabs");
-  const settingsButton = document.getElementById("settings");
-  const sidebarButton = document.getElementById("sidebar-toggle");
-  const moreButton = document.getElementById("more");
-  const moreMenu = document.getElementById("more-menu");
-  const shield = document.getElementById("shield");
-  const shieldCount = document.getElementById("shield-count");
-  const shieldPopover = document.getElementById("shield-popover");
-  const shieldTrackers = document.getElementById("shield-trackers");
-  const shieldAds = document.getElementById("shield-ads");
-  const shieldBanners = document.getElementById("shield-banners");
-  const shieldStatus = document.getElementById("shield-status");
-  const shieldStatusDot = document.getElementById("shield-status-dot");
-  const shieldSettings = document.getElementById("shield-settings");
-  const findbar = document.getElementById("findbar");
-  const findInput = document.getElementById("find-input");
-  const findCount = document.getElementById("find-count");
-  const zoomChip = document.getElementById("zoom-chip");
+  const el = (tag, className, text) => {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  };
+  const icon = name => {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+    use.setAttribute("href", `#i-${name}`);
+    svg.setAttribute("class", "icon");
+    svg.setAttribute("aria-hidden", "true");
+    svg.append(use);
+    return svg;
+  };
+  const favicon = tab => {
+    const fallback = () => el("span", "fav-dot");
+    if (!tab.favicon) return fallback();
+    const image = el("img", "favicon");
+    image.alt = "";
+    image.onerror = () => image.replaceWith(fallback());
+    image.src = tab.favicon;
+    return image;
+  };
+
+  const address = $("address");
+  const tabStrip = $("tabs");
+  const findbar = $("findbar");
+  const findInput = $("find-input");
+  const tooltip = $("tooltip");
+  const notice = $("notice");
+  const tabNodes = new Map();
+  let state = null;
   let zoomTimer = 0;
-  let latestState = null;
+  let noticeTimer = 0;
+  let tipTimer = 0;
+  let tipTarget = null;
 
-  const applyTheme = () => {
-    document.documentElement.dataset.theme =
-      window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  const francium = window.francium = {
+    emit, send, el, icon, favicon,
+    state: () => state,
+    menuPoint: { x: 12, y: 40 }
   };
-  applyTheme();
-  window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyTheme);
 
-  const closeShield = () => {
-    shieldPopover.hidden = true;
-    shield.setAttribute("aria-expanded", "false");
+  // ---- Tooltips -----------------------------------------------------------
+  const hideTip = () => {
+    clearTimeout(tipTimer);
+    tipTarget = null;
+    tooltip.classList.remove("visible");
+    tooltip.hidden = true;
   };
-  const updateShield = (stats, active) => {
-    const trackers = stats?.trackers || 0;
-    const ads = stats?.ads || 0;
-    const banners = stats?.banners || 0;
-    const total = trackers + ads + banners;
-    shieldTrackers.textContent = trackers;
-    shieldAds.textContent = ads;
-    shieldBanners.textContent = banners;
-    shieldCount.textContent = total;
-    shieldCount.hidden = total === 0;
-    shieldStatus.textContent = active ? "Active" : "Paused";
-    shieldStatusDot.classList.toggle("paused", !active);
+  const placeTip = target => {
+    if (!target.isConnected) return;
+    tooltip.textContent = target.dataset.tip;
+    tooltip.hidden = false;
+    const anchor = target.getBoundingClientRect();
+    const size = tooltip.getBoundingClientRect();
+    const viewport = document.documentElement;
+    const left = Math.max(2, Math.min(viewport.clientWidth - size.width - 2,
+      anchor.left + (anchor.width - size.width) / 2));
+    // The toolbar WebView can be only 72px tall, so flip above when needed.
+    let top = anchor.bottom + 4;
+    if (top + size.height > viewport.clientHeight - 2) top = anchor.top - size.height - 4;
+    tooltip.style.left = `${left}px`;
+    tooltip.style.top = `${Math.max(2, top)}px`;
+    tooltip.classList.add("visible");
   };
-  shield.onclick = () => {
-    const open = shieldPopover.hidden;
-    shieldPopover.hidden = !open;
-    shield.setAttribute("aria-expanded", String(open));
-    if (open) {
-      post({ cmd:"overlay-open" });
-      post({ cmd:"shield-open" });
-    } else {
-      post({ cmd:"panel-close" });
-    }
-  };
-  shieldSettings.onclick = () => {
-    closeShield();
-    post({ cmd: "overlay-open" });
-    post({ cmd: "settings" });
-  };
-  document.addEventListener("pointerdown", event => {
-    if (!shield.contains(event.target) && !shieldPopover.contains(event.target)) {
-      const wasOpen = !shieldPopover.hidden;
-      closeShield();
-      if (wasOpen) post({ cmd:"panel-close" });
-    }
+  document.addEventListener("pointerover", event => {
+    const target = event.target.closest?.("[data-tip]");
+    if (target === tipTarget) return;
+    hideTip();
+    if (!target || !target.dataset.tip) return;
+    tipTarget = target;
+    tipTimer = setTimeout(() => placeTip(target), 300);
   });
+  document.addEventListener("pointerdown", hideTip, true);
+  document.documentElement.addEventListener("pointerleave", hideTip);
 
-  window.updateState = state => {
-    latestState = state;
-    const compactMode = Boolean(state.compact_mode);
-    document.body.classList.toggle("compact-mode", compactMode);
-    document.body.classList.toggle("focus-mode", Boolean(state.focus_mode));
-    document.body.classList.toggle("vertical-tabs", Boolean(state.vertical_tabs));
-    document.body.classList.toggle("overlay-open", Boolean(state.overlay_open));
-    if (compactMode) {
-      closeShield();
-    }
-    updateShield(state.privacy, state.shield_active);
-    document.getElementById("back").disabled = !state.can_back;
-    document.getElementById("forward").disabled = !state.can_forward;
-    tabs.replaceChildren();
-    const workspaceTabs = state.tabs.filter(tab => tab.workspace === state.active_workspace);
-    let displayedTabs = state.focus_mode
-      ? workspaceTabs.filter(tab => tab.id === state.active)
-      : workspaceTabs.slice(0, 100);
-    if (!state.focus_mode && !displayedTabs.some(tab => tab.id === state.active)) {
-      const activeTab = workspaceTabs.find(tab => tab.id === state.active);
-      if (activeTab) displayedTabs = displayedTabs.slice(0, 99).concat(activeTab);
-    }
-    for (const tab of displayedTabs) {
-      const item = document.createElement("div");
-      item.className = "tab" + (tab.id === state.active ? " active" : "") +
-        (tab.hibernated ? " hibernated" : "") + (tab.dimmed ? " dimmed" : "");
-      item.dataset.tooltip = tab.hibernated
-        ? `${tab.title || "New tab"} · Hibernated`
-        : tab.group ? `${tab.title || "New tab"} · ${tab.group}` : "";
-      item.setAttribute("role", "tab");
-      item.setAttribute("aria-selected", tab.id === state.active ? "true" : "false");
-      item.oncontextmenu = event => {
-        event.preventDefault();
-        post({ cmd: "tab-menu", id: tab.id });
-      };
+  // ---- Tab strip ----------------------------------------------------------
+  const createTabNode = id => {
+    const item = el("div", "tab");
+    item.setAttribute("role", "tab");
+    const slot = el("span", "fav-slot");
+    const title = el("button", "tab-title");
+    const close = el("button", "tab-close");
+    close.append(icon("close"));
+    close.dataset.tip = "Close tab · Ctrl+W";
+    close.setAttribute("aria-label", "Close tab");
+    item.append(slot, title, close);
+    item.addEventListener("click", event => {
+      send(event.target.closest(".tab-close") ? "close" : "switch", { id });
+    });
+    item.addEventListener("auxclick", event => {
+      if (event.button === 1) send("close", { id });
+    });
+    item.addEventListener("contextmenu", event => {
+      event.preventDefault();
+      francium.menuPoint = { x: event.clientX, y: event.clientY };
+      send("tab-menu", { id });
+    });
+    return { item, slot, title, favicon: null };
+  };
 
-      if (tab.favicon) {
-        const favicon = document.createElement("img");
-        favicon.className = "favicon";
-        favicon.src = tab.favicon;
-        favicon.alt = "";
-        favicon.onerror = () => {
-          const fallback = document.createElement("span");
-          fallback.className = "favicon-fallback";
-          favicon.replaceWith(fallback);
-        };
-        item.append(favicon);
-      } else {
-        const fallback = document.createElement("span");
-        fallback.className = "favicon-fallback";
-        item.append(fallback);
+  const renderTabs = next => {
+    let visible = next.tabs.filter(tab => tab.workspace === next.active_workspace);
+    if (next.compact_mode) visible = visible.filter(tab => tab.id === next.active);
+    if (visible.length > 100) {
+      const active = visible.find(tab => tab.id === next.active);
+      visible = visible.slice(0, 99);
+      if (active && !visible.includes(active)) visible.push(active);
+    }
+    const wanted = new Set(visible.map(tab => tab.id));
+    for (const [id, node] of tabNodes) {
+      if (!wanted.has(id)) {
+        node.item.remove();
+        tabNodes.delete(id);
       }
-
-      const title = document.createElement("button");
-      title.className = "tab-title";
-      title.textContent = tab.title || "New tab";
-      title.dataset.tooltip = tab.title || "New tab";
-      title.onclick = () => post({ cmd: "switch", id: tab.id });
-
-      const close = document.createElement("button");
-      close.className = "close";
-      close.textContent = "×";
-      close.dataset.tooltip = "Close tab";
-      close.onclick = event => {
-        event.stopPropagation();
-        post({ cmd: "close", id: tab.id });
-      };
-      item.append(title, close);
-      tabs.append(item);
     }
-    const add = document.createElement("button");
-    add.id = "add";
-    add.textContent = "+";
-    add.dataset.tooltip = "New tab";
-    add.onclick = () => post({ cmd: "new" });
-    tabs.append(add);
-    sidebarButton.setAttribute("aria-pressed", String(Boolean(state.sidebar_pinned)));
-    if (document.activeElement !== address) address.value = state.url || "";
+    visible.forEach((tab, index) => {
+      let node = tabNodes.get(tab.id);
+      if (!node) {
+        node = createTabNode(tab.id);
+        tabNodes.set(tab.id, node);
+      }
+      const label = tab.title || "New tab";
+      node.item.classList.toggle("active", tab.id === next.active);
+      node.item.classList.toggle("hibernated", tab.hibernated);
+      node.item.classList.toggle("dimmed", tab.dimmed);
+      node.item.setAttribute("aria-selected", String(tab.id === next.active));
+      if (node.favicon !== tab.favicon) {
+        node.favicon = tab.favicon;
+        node.slot.replaceChildren(favicon(tab));
+      }
+      node.title.textContent = label;
+      node.title.dataset.tip = tab.hibernated ? `${label} · Hibernated`
+        : tab.group ? `${label} · ${tab.group}` : label;
+      if (tabStrip.children[index] !== node.item) {
+        tabStrip.insertBefore(node.item, tabStrip.children[index] || null);
+      }
+    });
   };
 
-  document.getElementById("back").onclick = () => post({ cmd: "back" });
-  document.getElementById("forward").onclick = () => post({ cmd: "forward" });
-  document.getElementById("reload").onclick = () => post({ cmd: "reload" });
-  document.getElementById("home").onclick = () => post({ cmd: "home" });
-  settingsButton.onclick = () => {
-    closeShield();
-    post({ cmd: "overlay-open" });
-    post({ cmd: "settings" });
+  // ---- Popovers -----------------------------------------------------------
+  const placePopover = (popover, anchorId) => {
+    if (popover.hidden) return;
+    if (state.layout === "rail") {
+      popover.style.left = "56px";
+      popover.style.right = "auto";
+      popover.style.top = "44px";
+      return;
+    }
+    const anchor = $(anchorId).getBoundingClientRect();
+    // Sidebar and compact states can hide the anchor, which then measures zero.
+    const right = anchor.width ? document.documentElement.clientWidth - anchor.right : 8;
+    popover.style.left = "auto";
+    popover.style.right = `${Math.max(8, right - 4)}px`;
+    popover.style.top = "70px";
   };
-  sidebarButton.onclick = () => {
-    post({ cmd: "overlay-open" });
-    post({ cmd: "sidebar-toggle" });
+
+  const renderShield = next => {
+    const trackers = next.privacy?.trackers || 0;
+    const ads = next.privacy?.ads || 0;
+    const banners = next.privacy?.banners || 0;
+    const total = trackers + ads + banners;
+    $("shield-trackers").textContent = trackers;
+    $("shield-ads").textContent = ads;
+    $("shield-banners").textContent = banners;
+    for (const id of ["shield-count", "rail-count"]) {
+      $(id).textContent = total > 99 ? "99+" : total;
+      $(id).hidden = total === 0;
+    }
+    $("shield-status").textContent = next.shield_active ? "Active" : "Paused";
+    $("shield-status-dot").classList.toggle("paused", !next.shield_active);
   };
-  moreButton.onclick = () => {
-    post({ cmd:"more" });
+
+  window.updateState = next => {
+    const layoutChanged = !state || state.layout !== next.layout;
+    state = next;
+    const body = document.body;
+    body.classList.toggle("layout-topbar", next.layout === "topbar");
+    body.classList.toggle("layout-sidebar", next.layout === "sidebar");
+    body.classList.toggle("rail-mode", next.layout === "rail");
+    body.classList.toggle("glass", Boolean(next.glass_ui));
+    body.classList.toggle("compact-mode", Boolean(next.compact_mode));
+    body.classList.toggle("find-open", Boolean(next.find_open));
+    body.classList.toggle("overlay-open", Boolean(next.panel));
+    if (layoutChanged) hideTip();
+
+    renderTabs(next);
+    renderShield(next);
+    $("back").disabled = !next.can_back;
+    $("forward").disabled = !next.can_forward;
+    if (document.activeElement !== address) address.value = next.url || "";
+
+    const panel = next.panel;
+    for (const [id, name] of [["shield", "shield"], ["downloads", "downloads"],
+      ["more", "more"], ["settings", "settings"]]) {
+      $(id).setAttribute("aria-expanded", String(panel === name));
+    }
+    $("sidebar-toggle").setAttribute("aria-pressed",
+      String(panel === "sidebar" || next.layout === "sidebar"));
+    for (const [id, name] of [["rail-tabs", "sidebar"], ["rail-shield", "shield"],
+      ["rail-search", "command"], ["rail-downloads", "downloads"],
+      ["rail-bookmarks", "bookmarks"], ["rail-settings", "settings"]]) {
+      $(id).classList.toggle("current", panel === name);
+    }
+
+    $("more-reopen").disabled = !next.can_reopen;
+    $("more-bookmark").disabled = next.is_new_tab;
+    $("more-reader").disabled = next.is_new_tab;
+    $("more-bookmark").querySelector("span").textContent =
+      next.bookmark_active ? "Remove bookmark" : "Bookmark page";
+    $("more-reader").querySelector("span").textContent =
+      next.reader_mode ? "Exit reader mode" : "Reader mode";
+    $("more-split").querySelector("span").textContent =
+      next.split ? "Close split view" : "Split view";
+    $("more-focus").querySelector("span").textContent =
+      next.compact_mode ? "Exit focus mode" : "Focus mode";
+
+    findbar.hidden = !next.find_open;
+    $("shield-popover").hidden = panel !== "shield";
+    $("more-menu").hidden = panel !== "more";
+    placePopover($("shield-popover"), "shield");
+    placePopover($("more-menu"), "more");
+    window.franciumOverlayRender?.(next);
   };
-  moreMenu.addEventListener("click", event => {
-    const button = event.target.closest("button[data-command]");
-    if (!button) return;
-    moreMenu.hidden = true;
-    moreButton.setAttribute("aria-expanded", "false");
-    const command = button.dataset.command;
-    if (command === "sidebar-toggle") post({ cmd: "overlay-open" });
-    if (command === "library-open") post({ cmd: "overlay-open" });
-    post({ cmd: command });
-  });
-  document.addEventListener("pointerdown", event => {
-    if (!moreButton.contains(event.target) && !moreMenu.contains(event.target)) {
-      const wasOpen = !moreMenu.hidden;
-      moreMenu.hidden = true;
-      moreButton.setAttribute("aria-expanded", "false");
-      if (wasOpen) post({ cmd:"panel-close" });
+  window.franciumRender = window.updateState;
+
+  // ---- Buttons ------------------------------------------------------------
+  // Every static button that carries data-cmd maps to exactly one IPC command.
+  for (const button of document.querySelectorAll("button[data-cmd]")) {
+    button.addEventListener("click", () => send(button.dataset.cmd));
+  }
+
+  // ---- Address, find, zoom, notices --------------------------------------
+  address.addEventListener("focus", () => address.select());
+  address.addEventListener("keydown", event => {
+    if (event.key === "Enter" && address.value.trim()) {
+      const value = address.value;
+      address.blur();
+      emit("navigate", { value });
+    } else if (event.key === "Escape") {
+      address.value = state?.url || "";
+      address.blur();
     }
   });
-  window.updateMore = open => {
-    moreMenu.hidden = !open;
-    moreButton.setAttribute("aria-expanded", String(open));
-  };
-  document.getElementById("downloads").onclick = () => {
-    post({ cmd: "overlay-open" });
-    post({ cmd: "downloads-open" });
+  window.franciumFocusAddress = () => {
+    if (state?.layout === "rail") {
+      window.franciumFocusCommand?.();
+      return;
+    }
+    address.focus();
+    address.select();
   };
 
+  const runFind = backward => {
+    if (findInput.value) emit("find", { value: findInput.value, backward });
+  };
   const closeFind = () => {
     findbar.hidden = true;
-    findCount.textContent = "";
-    post({ cmd: "find-close" });
+    send("find-close");
   };
-  const runFind = backward => {
-    const query = findInput.value;
-    if (!query) return;
-    post({ cmd: "find", value: query, backward });
-  };
-  window.openFindBar = () => {
+  window.showFindBar = () => {
+    if (state?.layout === "rail") {
+      window.franciumFocusCommand?.(true);
+      return;
+    }
     findbar.hidden = false;
-    post({ cmd: "find-open" });
     findInput.focus();
     findInput.select();
-  };
-  window.showZoom = zoom => {
-    clearTimeout(zoomTimer);
-    zoomChip.textContent = `${Math.round(zoom * 100)}%`;
-    zoomChip.hidden = false;
-    zoomTimer = setTimeout(() => { zoomChip.hidden = true; }, 2000);
   };
   findInput.addEventListener("keydown", event => {
     if (event.key === "Enter") {
       event.preventDefault();
       runFind(event.shiftKey);
-    } else if (event.key === "Escape") {
-      event.preventDefault();
-      closeFind();
     }
   });
-  document.getElementById("find-prev").onclick = () => runFind(true);
-  document.getElementById("find-next").onclick = () => runFind(false);
-  document.getElementById("find-close").onclick = closeFind;
+  $("find-prev").addEventListener("click", () => runFind(true));
+  $("find-next").addEventListener("click", () => runFind(false));
+  $("find-close").addEventListener("click", closeFind);
 
-  address.addEventListener("keydown", event => {
-    if (event.key === "Enter") {
-      post({ cmd: "navigate", value: address.value });
-      address.blur();
+  window.showZoom = zoom => {
+    const text = `${Math.round(zoom * 100)}%`;
+    clearTimeout(zoomTimer);
+    for (const id of ["zoom-chip", "rail-zoom"]) {
+      $(id).textContent = text;
+      $(id).hidden = false;
     }
-  });
-  address.addEventListener("focus", () => { address.readOnly = false; });
-  address.addEventListener("blur", () => {
-    address.readOnly = true;
-    if (latestState) address.value = latestState.url || "";
-  });
+    zoomTimer = setTimeout(() => {
+      $("zoom-chip").hidden = true;
+      $("rail-zoom").hidden = true;
+    }, 2000);
+  };
+  window.showNotice = text => {
+    clearTimeout(noticeTimer);
+    notice.textContent = text;
+    notice.hidden = false;
+    noticeTimer = setTimeout(() => { notice.hidden = true; }, 3500);
+  };
 
-  window.addEventListener("keydown", event => {
+  // ---- Keyboard -----------------------------------------------------------
+  const shortcut = event => {
     const key = event.key.toLowerCase();
+    const control = event.ctrlKey;
+    const shift = event.shiftKey;
+    if (event.altKey && !control) {
+      if (key === "arrowleft") return "back";
+      if (key === "arrowright") return "forward";
+      return "";
+    }
+    if (control && !event.altKey) {
+      if (shift) return { t: "undo-close", r: "reader" }[key] || "";
+      return {
+        t: "new", w: "close-active", l: "focus", k: "search-tabs", r: "reload",
+        f: "find-open", p: "print", tab: "next", "=": "zoom-in", "+": "zoom-in",
+        "-": "zoom-out", "0": "zoom-reset"
+      }[key] || "";
+    }
+    return { f5: "reload", f11: "focus-mode", f12: "devtools" }[key] || "";
+  };
+  window.addEventListener("keydown", event => {
     if (event.key === "Escape") {
-      if (!shieldPopover.hidden) {
-        closeShield();
-        post({ cmd:"panel-close" });
-      } else if (!moreMenu.hidden) {
-        moreMenu.hidden = true;
-        moreButton.setAttribute("aria-expanded", "false");
-        post({ cmd:"panel-close" });
+      hideTip();
+      if (state?.panel) {
+        event.preventDefault();
+        emit("overlay-close");
+      } else if (state?.find_open) {
+        event.preventDefault();
+        closeFind();
       }
-    } else if (event.ctrlKey && key === "t") { event.preventDefault(); post({ cmd: "new" }); }
-    else if (event.ctrlKey && key === "w") { event.preventDefault(); post({ cmd: "close-active" }); }
-    else if (event.ctrlKey && event.shiftKey && key === "t") { event.preventDefault(); post({ cmd: "undo-close" }); }
-    else if (event.ctrlKey && key === "l") { event.preventDefault(); address.focus(); address.select(); }
-    else if (event.ctrlKey && event.key === "tab") { event.preventDefault(); post({ cmd: "next" }); }
-    else if (event.ctrlKey && key === "f") { event.preventDefault(); window.openFindBar(); }
-    else if (event.ctrlKey && key === "p") { event.preventDefault(); post({ cmd: "print" }); }
-    else if (event.ctrlKey && (key === "+" || key === "=")) { event.preventDefault(); post({ cmd: "zoom-in" }); }
-    else if (event.ctrlKey && key === "-") { event.preventDefault(); post({ cmd: "zoom-out" }); }
-    else if (event.ctrlKey && key === "0") { event.preventDefault(); post({ cmd: "zoom-reset" }); }
-    else if (event.ctrlKey && event.shiftKey && key === "r") { event.preventDefault(); post({ cmd: "reader-toggle" }); }
-    else if (event.ctrlKey && key === "r") { event.preventDefault(); post({ cmd: "reload" }); }
-    else if (event.altKey && event.key === "arrowleft") { event.preventDefault(); post({ cmd: "back" }); }
-    else if (event.altKey && event.key === "arrowright") { event.preventDefault(); post({ cmd: "forward" }); }
-    else if (event.key === "F5") { event.preventDefault(); post({ cmd: "reload" }); }
-    else if (event.key === "F12") { event.preventDefault(); post({ cmd: "devtools" }); }
+      return;
+    }
+    const command = shortcut(event);
+    if (!command) return;
+    event.preventDefault();
+    emit(command);
   });
+  window.addEventListener("contextmenu", event => {
+    if (!event.target.closest("input")) event.preventDefault();
+  });
+
+  const ready = () => emit("ui-ready");
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", ready, { once: true });
+  } else {
+    ready();
+  }
 })();

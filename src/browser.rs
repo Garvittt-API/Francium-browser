@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -10,9 +11,11 @@ use serde_json::{Value, json};
 use tao::event_loop::EventLoopProxy;
 use tao::window::Window;
 use url::Url;
-use wry::{PageLoadEvent, WebContext, WebView, WebViewBuilder, WebViewExtWindows};
+use wry::{
+    PageLoadEvent, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows,
+};
 
-use crate::ui;
+use crate::ui::{self, LayoutMode};
 
 const NEW_TAB_SESSION_URL: &str = "francium://newtab";
 const NEW_TAB_PAGE_TITLE: &str = "New tab - Francium";
@@ -57,7 +60,10 @@ unsafe extern "system" {
 
 #[derive(Debug)]
 pub enum AppEvent {
+    /// IPC from the trusted toolbar WebView.
     Ui(String),
+    /// IPC from a content tab. Treated as untrusted; see `handle_page`.
+    Page(u64, String),
     UiReady,
     PageUrl(u64, String),
     PageTitle(u64, String),
@@ -167,17 +173,16 @@ pub struct Browser {
     proxy: EventLoopProxy<AppEvent>,
     web_context: WebContext,
     shell: WebView,
-    shell_width: f64,
-    shell_height: f64,
-    overlay_open: bool,
+    shell_bounds: Option<ui::ViewBounds>,
     find_open: bool,
     ui_ready: bool,
     compact_mode: bool,
-    focus_mode: bool,
-    sidebar_pinned: bool,
-    more_open: bool,
-    panel_mode: String,
+    sidebar_collapsed: bool,
+    panel: PanelCommandState,
     context_tab: Option<u64>,
+    /// Toolbar scripts to run after the next state push (focus requests etc).
+    pending_scripts: Vec<String>,
+    focus_page: bool,
     tabs: Vec<Tab>,
     active_id: u64,
     next_id: u64,
@@ -255,9 +260,24 @@ struct Settings {
     tab_hibernate_minutes: u64,
     strict_https: bool,
     vertical_tabs: bool,
+    layout_mode: LayoutMode,
+    glass_ui: bool,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+impl Settings {
+    /// `vertical_tabs` predates `layout_mode`; either one docks the sidebar
+    /// unless the slim rail is selected.
+    fn effective_layout(&self) -> LayoutMode {
+        match self.layout_mode {
+            LayoutMode::Rail => LayoutMode::Rail,
+            LayoutMode::Sidebar => LayoutMode::Sidebar,
+            LayoutMode::Topbar if self.vertical_tabs => LayoutMode::Sidebar,
+            LayoutMode::Topbar => LayoutMode::Topbar,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
 struct PanelCommandState {
     overlay_open: bool,
     panel_mode: String,
@@ -265,32 +285,54 @@ struct PanelCommandState {
     more_open: bool,
 }
 
-fn panel_command_state(command: &str, current: PanelCommandState) -> Option<PanelCommandState> {
-    let mut state = current;
-    match command {
-        "settings" => {
-            state.overlay_open = true;
-            state.panel_mode = "settings".to_string();
-            state.sidebar_pinned = true;
-        }
-        "downloads-open" => {
-            state.overlay_open = true;
-            state.panel_mode = "downloads".to_string();
-            state.sidebar_pinned = true;
-        }
-        "sidebar-toggle" => {
-            state.sidebar_pinned = !state.sidebar_pinned;
-            state.overlay_open = state.sidebar_pinned;
-            state.panel_mode = if state.sidebar_pinned {
-                "sidebar".to_string()
-            } else {
-                String::new()
-            };
-        }
-        "more" => state.more_open = !state.more_open,
-        _ => return None,
+impl PanelCommandState {
+    /// Whether the toolbar WebView must cover the pages.
+    fn is_overlay(&self) -> bool {
+        self.overlay_open || self.more_open
     }
-    Some(state)
+
+    fn name(&self) -> &str {
+        if self.more_open {
+            "more"
+        } else {
+            &self.panel_mode
+        }
+    }
+
+    fn open(mode: &str) -> Self {
+        Self {
+            overlay_open: true,
+            panel_mode: mode.to_string(),
+            sidebar_pinned: mode == "sidebar",
+            more_open: false,
+        }
+    }
+}
+
+/// Pure panel transition. Running the command of the panel that is already
+/// open closes it; any other panel command switches to that panel.
+fn panel_command_state(command: &str, current: PanelCommandState) -> Option<PanelCommandState> {
+    let mode = match command {
+        "settings" => "settings",
+        "downloads-open" => "downloads",
+        "sidebar-toggle" => "sidebar",
+        "shield-open" => "shield",
+        "bookmarks-open" => "bookmarks",
+        "command-open" => "command",
+        "more" => {
+            return Some(PanelCommandState {
+                more_open: !current.more_open,
+                ..PanelCommandState::default()
+            });
+        }
+        "overlay-close" => return Some(PanelCommandState::default()),
+        _ => return None,
+    };
+    Some(if current.panel_mode == mode {
+        PanelCommandState::default()
+    } else {
+        PanelCommandState::open(mode)
+    })
 }
 
 impl Default for Settings {
@@ -302,6 +344,8 @@ impl Default for Settings {
             tab_hibernate_minutes: 15,
             strict_https: false,
             vertical_tabs: false,
+            layout_mode: LayoutMode::Topbar,
+            glass_ui: false,
         }
     }
 }
@@ -337,12 +381,12 @@ impl Browser {
         let mut web_context = WebContext::new(Some(web_data));
 
         let ui_proxy = proxy.clone();
-        let shell_width = ui::logical_width(window);
-        let shell_height = ui::TOOLBAR_HEIGHT;
+        let initial_bounds = ui::shell_bounds(window, settings.effective_layout(), false, false);
         let shell = WebViewBuilder::new_with_web_context(&mut web_context)
-            .with_html(&ui::toolbar_html())
-            .with_bounds(ui::shell_bounds(window, false))
+            .with_html(ui::toolbar_html())
+            .with_bounds(initial_bounds.rect())
             .with_transparent(true)
+            .with_browser_accelerator_keys(false)
             .with_ipc_handler(move |request| {
                 let _ = ui_proxy.send_event(AppEvent::Ui(request.body().clone()));
             })
@@ -364,17 +408,15 @@ impl Browser {
             proxy,
             web_context,
             shell,
-            shell_width,
-            shell_height,
-            overlay_open: false,
+            shell_bounds: Some(initial_bounds),
             find_open: false,
             ui_ready: false,
             compact_mode: false,
-            focus_mode: false,
-            sidebar_pinned: false,
-            more_open: false,
-            panel_mode: String::new(),
+            sidebar_collapsed: false,
+            panel: PanelCommandState::default(),
             context_tab: None,
+            pending_scripts: Vec::new(),
+            focus_page: false,
             tabs: Vec::new(),
             active_id: 0,
             next_id: 1,
@@ -444,11 +486,6 @@ impl Browser {
             .find(|tab| tab.workspace == browser.groups.active_workspace)
             .map(|tab| tab.id)
             .unwrap_or(browser.tabs[0].id);
-        if browser.settings.vertical_tabs {
-            browser.open_overlay(window)?;
-            browser.panel_mode = "sidebar".to_string();
-            browser.sidebar_pinned = true;
-        }
         if let Some((first, second)) = browser.groups.split_tabs
             && first < browser.tabs.len()
             && second < browser.tabs.len()
@@ -464,13 +501,26 @@ impl Browser {
             browser.active_id = browser.tabs[first].id;
         }
         browser.update_visibility(window)?;
+        browser.apply_layout(window)?;
         browser.save_groups()?;
         Ok(browser)
     }
 
     pub fn handle_event(&mut self, event: AppEvent, window: &Window) -> Result<(), String> {
         match event {
-            AppEvent::Ui(message) => self.handle_ui(&message, window)?,
+            AppEvent::Ui(message) => {
+                // A failed user action is reported inside the toolbar rather
+                // than through a modal dialog.
+                if let Err(error) = self.handle_ui(&message, window) {
+                    append_ui_log(&self.ui_log_file, &format!("error:{error}"))?;
+                    self.notify(&error)?;
+                }
+            }
+            AppEvent::Page(id, message) => {
+                if let Err(error) = self.handle_page(id, &message, window) {
+                    append_ui_log(&self.ui_log_file, &format!("page-error:{error}"))?;
+                }
+            }
             AppEvent::UiReady => {
                 self.ui_ready = true;
                 self.render()?;
@@ -509,7 +559,6 @@ impl Browser {
                 }
             }
             AppEvent::PageTitle(id, title) => {
-                let mut update_ui = false;
                 if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) {
                     if title == NEW_TAB_PAGE_TITLE {
                         tab.url.clear();
@@ -524,12 +573,9 @@ impl Browser {
                     } else {
                         title
                     };
-                    update_ui = id == self.active_id;
                 }
                 self.record_history(id)?;
-                if update_ui {
-                    self.render()?;
-                }
+                self.render()?;
             }
             AppEvent::UpgradeHttp(id, url) => {
                 let secure_url = upgrade_http_url(&url);
@@ -580,43 +626,56 @@ impl Browser {
         Ok(())
     }
 
-    fn focus_address(&self) -> Result<(), String> {
+    fn notify(&self, message: &str) -> Result<(), String> {
         if self.ui_ready {
             self.shell
-                .evaluate_script("document.getElementById('address').focus();document.getElementById('address').select();")
+                .evaluate_script(&format!(
+                    "if(window.showNotice)window.showNotice({});",
+                    json!(message)
+                ))
                 .map_err(display_error)?;
         }
         Ok(())
     }
 
-    pub fn resize(&mut self, window: &Window) -> Result<(), String> {
-        let shell_width = ui::logical_width(window);
-        let shell_height = ui::logical_height(window);
-        let target_shell_height = if self.overlay_open {
-            shell_height
-        } else if self.find_open {
-            ui::TOOLBAR_HEIGHT + 44.0
-        } else {
-            ui::TOOLBAR_HEIGHT
-        };
-        if self.shell_width != shell_width || self.shell_height != target_shell_height {
-            let bounds = if self.find_open {
-                ui::find_bounds(window)
-            } else {
-                ui::shell_bounds(window, self.overlay_open)
-            };
-            self.shell.set_bounds(bounds).map_err(display_error)?;
-            if self.overlay_open {
-                set_shell_z_order(&self.shell, true)?;
+    fn layout(&self) -> LayoutMode {
+        match self.settings.effective_layout() {
+            LayoutMode::Sidebar if self.sidebar_collapsed || self.compact_mode => {
+                LayoutMode::Topbar
             }
-            self.shell_width = shell_width;
-            self.shell_height = target_shell_height;
+            layout => layout,
         }
-        let bounds = ui::bounds(window);
+    }
+
+    /// The only place that sizes and stacks WebViews.
+    ///
+    /// wry creates every child WebView at `HWND_TOP`, so this must run after
+    /// any command that may have created one, or a new or re-hydrated tab would
+    /// cover an open overlay.
+    fn apply_layout(&mut self, window: &Window) -> Result<(), String> {
+        let layout = self.layout();
+        if layout == LayoutMode::Rail {
+            self.find_open = false;
+        }
+        let content = ui::bounds(window, layout, self.find_open);
         for tab in &mut self.tabs {
-            tab.bounds = bounds;
+            tab.bounds = content;
         }
         self.layout_tab_views()?;
+
+        let overlay = self.panel.is_overlay();
+        let target = ui::shell_bounds(window, layout, overlay, self.find_open);
+        if self.shell_bounds != Some(target) {
+            self.shell
+                .set_bounds(target.rect())
+                .map_err(display_error)?;
+            self.shell_bounds = Some(target);
+        }
+        set_shell_z_order(&self.shell, overlay)
+    }
+
+    pub fn resize(&mut self, window: &Window) -> Result<(), String> {
+        self.apply_layout(window)?;
         self.render()
     }
 
@@ -671,110 +730,58 @@ impl Browser {
         save_downloads(&self.downloads_file, &self.downloads)
     }
 
-    fn open_overlay(&mut self, window: &Window) -> Result<(), String> {
-        if self.overlay_open {
+    fn close_panel(&mut self) {
+        self.panel = PanelCommandState::default();
+        self.context_tab = None;
+    }
+
+    fn toggle_panel(&mut self, command: &str) -> Result<(), String> {
+        self.panel = panel_command_state(command, self.panel.clone())
+            .ok_or_else(|| format!("Unknown panel command: {command}"))?;
+        self.context_tab = None;
+        Ok(())
+    }
+
+    fn toggle_sidebar(&mut self) -> Result<(), String> {
+        if self.settings.effective_layout() == LayoutMode::Sidebar && !self.compact_mode {
+            self.sidebar_collapsed = !self.sidebar_collapsed;
+            self.close_panel();
             return Ok(());
         }
-        self.overlay_open = true;
-        self.shell
-            .set_bounds(ui::shell_bounds(window, true))
-            .map_err(display_error)?;
-        set_shell_z_order(&self.shell, true)?;
-        self.shell_width = ui::logical_width(window);
-        self.shell_height = ui::logical_height(window);
-        self.render()?;
-        Ok(())
+        self.toggle_panel("sidebar-toggle")
     }
 
-    fn close_overlay(&mut self, window: &Window) -> Result<(), String> {
-        if !self.overlay_open {
-            return Ok(());
-        }
-        self.overlay_open = false;
-        self.shell
-            .set_bounds(ui::shell_bounds(window, false))
-            .map_err(display_error)?;
-        set_shell_z_order(&self.shell, false)?;
-        self.shell_width = ui::logical_width(window);
-        self.shell_height = ui::TOOLBAR_HEIGHT;
-        self.more_open = false;
-        self.panel_mode.clear();
-        self.sidebar_pinned = false;
-        self.render()?;
-        Ok(())
-    }
-
-    fn open_find(&mut self, window: &Window) -> Result<(), String> {
-        self.find_open = true;
-        self.shell
-            .set_bounds(ui::find_bounds(window))
-            .map_err(display_error)?;
-        self.shell_width = ui::logical_width(window);
-        self.shell_height = ui::TOOLBAR_HEIGHT + 44.0;
-        Ok(())
-    }
-
-    fn close_find(&mut self, window: &Window) -> Result<(), String> {
-        self.find_open = false;
-        self.shell
-            .set_bounds(ui::shell_bounds(window, self.overlay_open))
-            .map_err(display_error)?;
-        if self.overlay_open {
-            set_shell_z_order(&self.shell, true)?;
-        }
-        self.shell_width = ui::logical_width(window);
-        self.shell_height = if self.overlay_open {
-            ui::logical_height(window)
+    fn focus_address(&mut self) {
+        if self.layout() == LayoutMode::Rail {
+            // The rail has no address bar, so the command card stands in.
+            self.panel = PanelCommandState::open("command");
         } else {
-            ui::TOOLBAR_HEIGHT
-        };
-        Ok(())
-    }
-
-    fn open_settings(&mut self, window: &Window) -> Result<(), String> {
-        let state = panel_command_state("settings", self.current_panel_state())
-            .ok_or_else(|| "Cannot open settings.".to_string())?;
-        self.open_overlay(window)?;
-        self.panel_mode = state.panel_mode;
-        self.sidebar_pinned = state.sidebar_pinned;
-        self.render()?;
-        Ok(())
-    }
-
-    fn current_panel_state(&self) -> PanelCommandState {
-        PanelCommandState {
-            overlay_open: self.overlay_open,
-            panel_mode: self.panel_mode.clone(),
-            sidebar_pinned: self.sidebar_pinned,
-            more_open: self.more_open,
+            self.close_panel();
         }
+        self.pending_scripts
+            .push("if(window.franciumFocusAddress)window.franciumFocusAddress();".to_string());
     }
 
-    fn close_settings(&mut self, window: &Window) -> Result<(), String> {
-        self.panel_mode.clear();
-        self.sidebar_pinned = false;
-        self.close_overlay(window)?;
-        self.render()?;
-        Ok(())
+    fn search_tabs(&mut self) {
+        if self.layout() == LayoutMode::Sidebar {
+            self.close_panel();
+        } else {
+            self.panel = PanelCommandState::open("sidebar");
+        }
+        self.pending_scripts
+            .push("if(window.franciumFocusTabSearch)window.franciumFocusTabSearch();".to_string());
     }
 
-    fn update_setting(
-        &mut self,
-        key: &Value,
-        value: &Value,
-        window: &Window,
-    ) -> Result<(), String> {
+    fn update_setting(&mut self, key: &Value, value: &Value) -> Result<(), String> {
         let key = key
             .as_str()
             .ok_or_else(|| "Setting name must be a string.".to_string())?;
         let settings = updated_settings(&self.settings, key, value)?;
         save_settings(&self.settings_file, &settings)?;
-        self.settings = settings;
-        if self.settings.vertical_tabs {
-            self.open_overlay(window)?;
-            self.panel_mode = "sidebar".to_string();
-            self.sidebar_pinned = true;
+        if settings.effective_layout() != self.settings.effective_layout() {
+            self.sidebar_collapsed = false;
         }
+        self.settings = settings;
         self.strict_https
             .store(self.settings.strict_https, Ordering::Relaxed);
 
@@ -790,257 +797,232 @@ impl Browser {
         if self.settings.tab_hibernate_minutes != 0 {
             self.hibernate_idle_tabs()?;
         }
-        self.render()
+        Ok(())
     }
 
+    /// Keyboard shortcuts received by the parent window itself.
     pub fn hotkey(&mut self, command: &str, window: &Window) -> Result<(), String> {
-        let previous_id = self.active_id;
-        match command {
-            "new" => self.new_tab(window)?,
-            "close-active" => self.close_tab(self.active_id, window)?,
-            "focus" => self.focus_address()?,
-            "back" => self.back()?,
-            "forward" => self.forward()?,
-            "reload" => self.reload()?,
-            "next" => self.next_tab()?,
-            "devtools" => self.toggle_eruda()?,
-            "reader-toggle" => self.toggle_reader()?,
-            "undo-close" => self.undo_close(window)?,
-            "print" => self
-                .active_webview()?
-                .evaluate_script("window.print();")
-                .map_err(display_error)?,
-            "find" => self
-                .shell
-                .evaluate_script("window.openFindBar();")
-                .map_err(display_error)?,
-            "zoom-in" => self.zoom_step(0.1)?,
-            "zoom-out" => self.zoom_step(-0.1)?,
-            "zoom-reset" => self.set_zoom(1.0)?,
-            "focus-mode" => {
-                self.compact_mode = !self.compact_mode;
-                if self.compact_mode {
-                    self.panel_mode.clear();
-                    self.sidebar_pinned = false;
-                }
-            }
-            "focus-toggle" => {
-                self.focus_mode = !self.focus_mode;
-                if self.focus_mode {
-                    self.panel_mode.clear();
-                    self.sidebar_pinned = false;
-                }
-            }
-            _ => {}
+        if let Err(error) = self.dispatch(command, &Value::Null, window) {
+            append_ui_log(&self.ui_log_file, &format!("error:{error}"))?;
+            self.notify(&error)?;
         }
-        self.sync_active(previous_id, window)
+        Ok(())
     }
 
     fn handle_ui(&mut self, raw: &str, window: &Window) -> Result<(), String> {
         let message = ui::command(raw).ok_or_else(|| "Invalid toolbar message.".to_string())?;
-        let previous_id = self.active_id;
         let command = message["cmd"].as_str().unwrap_or_default();
+        if command == "ui-log" {
+            let entry = message["message"].as_str().unwrap_or_default();
+            return append_ui_log(&self.ui_log_file, &sanitize_log_entry(entry));
+        }
+        self.dispatch(command, &message, window)
+    }
+
+    /// Messages from web pages. Only the handful of commands the injected
+    /// scripts need are honoured, so a site cannot change settings, read local
+    /// state, or open paths through `window.ipc`.
+    fn handle_page(&mut self, id: u64, raw: &str, window: &Window) -> Result<(), String> {
+        let Some(message) = ui::command(raw) else {
+            return Ok(());
+        };
+        let command = message["cmd"].as_str().unwrap_or_default();
+        if !self.tabs.iter().any(|tab| tab.id == id) {
+            return Ok(());
+        }
+        let is_active = id == self.active_id;
+        match command {
+            "privacy" => {
+                if let Some(kind) = message["kind"].as_str() {
+                    let domain = message["domain"].as_str().and_then(normalize_domain);
+                    if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) {
+                        tab.privacy.record(kind, domain.as_deref());
+                        self.session_privacy.record(kind, domain.as_deref());
+                        self.render()?;
+                    }
+                }
+            }
+            "favicon" => {
+                let value = message["value"].as_str().unwrap_or_default().to_string();
+                if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) {
+                    tab.favicon = value;
+                    self.render()?;
+                }
+            }
+            "reader-state" => {
+                if let Some(enabled) = message["enabled"].as_bool()
+                    && let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id)
+                {
+                    tab.reader_mode = enabled;
+                    self.render()?;
+                }
+            }
+            "reader-exit" if is_active => self.dispatch("reader-exit", &message, window)?,
+            "navigate" if is_active => self.dispatch("navigate", &message, window)?,
+            "navigate-new-tab" => {
+                let url = message["value"].as_str().unwrap_or_default();
+                if url.starts_with("https://") || url.starts_with("http://") {
+                    self.dispatch("navigate-new-tab", &message, window)?;
+                }
+            }
+            "shortcut" if is_active => {
+                let shortcut = message["command"].as_str().unwrap_or_default();
+                if is_page_shortcut(shortcut) {
+                    self.dispatch(shortcut, &Value::Null, window)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn dispatch(&mut self, command: &str, message: &Value, window: &Window) -> Result<(), String> {
+        let previous_id = self.active_id;
+        let had_overlay = self.panel.is_overlay();
+        let result = self.execute(command, message, window);
+        // Always re-sync, so a failed command cannot leave the layout stale.
+        self.sync_active(previous_id, window)?;
+        if !had_overlay && self.panel.is_overlay() {
+            // Give the toolbar keyboard focus so Escape closes the overlay.
+            self.shell.focus().map_err(display_error)?;
+        }
+        if !self.pending_scripts.is_empty() {
+            self.shell.focus().map_err(display_error)?;
+            for script in std::mem::take(&mut self.pending_scripts) {
+                self.shell
+                    .evaluate_script(&script)
+                    .map_err(display_error)?;
+            }
+        } else if std::mem::take(&mut self.focus_page)
+            && !self.panel.is_overlay()
+            && let Ok(webview) = self.active_webview()
+        {
+            webview.focus().map_err(display_error)?;
+        }
+        self.focus_page = false;
+        result
+    }
+
+    fn execute(&mut self, command: &str, message: &Value, window: &Window) -> Result<(), String> {
+        let text = |key: &str| message[key].as_str().unwrap_or_default().to_string();
+        let tab_id = message["id"].as_u64();
+        // Leaving the current page view dismisses whatever panel is open.
         if matches!(
             command,
             "new"
                 | "switch"
-                | "close"
-                | "close-active"
                 | "navigate"
                 | "back"
                 | "forward"
                 | "reload"
                 | "home"
                 | "next"
+                | "undo-close"
+                | "reader"
+                | "reader-toggle"
+                | "split-toggle"
+                | "split-with"
+                | "focus-mode"
+                | "focus-toggle"
+                | "devtools"
+                | "print"
+                | "tab-sleep"
+                | "tab-group"
+                | "tab-close-others"
         ) {
-            self.close_settings(window)?;
+            self.close_panel();
         }
         match command {
-            "ui-start" => {
-                append_ui_log(&self.ui_log_file, "ui-start")?;
-            }
-            "ui-overlay-start" => {
-                append_ui_log(&self.ui_log_file, "ui-overlay-start")?;
-            }
-            "ui-toolbar-start" => {
-                append_ui_log(&self.ui_log_file, "ui-toolbar-start")?;
-            }
-            "ui-click" => {
-                let control = message["control"].as_str().unwrap_or_default();
-                append_ui_log(&self.ui_log_file, &format!("click:{control}"))?;
-            }
-            "ui-error" => {
-                let error = message["message"].as_str().unwrap_or_default();
-                let source = message["source"].as_str().unwrap_or_default();
-                let line = message["line"].as_u64().unwrap_or_default();
-                append_ui_log(
-                    &self.ui_log_file,
-                    &format!("error:{error} source={source} line={line}"),
-                )?;
-            }
+            "ui-ready" => self.ui_ready = true,
             "new" => self.new_tab(window)?,
             "switch" => {
-                if let Some(id) = message["id"].as_u64() {
+                if let Some(id) = tab_id {
                     self.switch_tab(id)?;
+                    self.focus_page = true;
                 }
             }
             "close" => {
-                if let Some(id) = message["id"].as_u64() {
+                if let Some(id) = tab_id {
                     self.close_tab(id, window)?;
                 }
             }
             "close-active" => self.close_tab(self.active_id, window)?,
             "navigate" => {
-                let address = message["value"].as_str().unwrap_or_default();
-                self.navigate(address)?;
+                self.navigate(&text("value"))?;
+                self.focus_page = true;
+            }
+            "navigate-new-tab" => {
+                self.active_id = self.create_tab(window, Some(text("value")))?;
+                self.save_groups()?;
             }
             "back" => self.back()?,
             "forward" => self.forward()?,
             "reload" => self.reload()?,
             "home" => self.home()?,
             "next" => self.next_tab()?,
-            "devtools" => self.toggle_eruda()?,
-            "settings" => self.open_settings(window)?,
-            "shield-open" => {
-                self.open_overlay(window)?;
-                self.panel_mode = "shield".to_string();
-                self.sidebar_pinned = true;
-            }
-            "settings-close" => self.close_settings(window)?,
-            "settings-ready" | "browser-overlay-ready" => {}
-            "overlay-open" => self.open_overlay(window)?,
-            "overlay-close" => self.close_overlay(window)?,
-            "more" => {
-                let state = panel_command_state("more", self.current_panel_state())
-                    .ok_or_else(|| "Cannot toggle More menu.".to_string())?;
-                self.more_open = state.more_open;
-                if self.more_open {
-                    self.open_overlay(window)?;
-                    self.panel_mode = "more".to_string();
-                    self.sidebar_pinned = true;
-                } else {
-                    self.close_overlay(window)?;
-                    self.panel_mode.clear();
-                    self.sidebar_pinned = false;
-                }
-            }
-            "find-open" => self.open_find(window)?,
-            "find-close" => self.close_find(window)?,
-            "find" => {
-                let query = message["value"].as_str().unwrap_or_default();
-                let backward = message["backward"].as_bool().unwrap_or(false);
-                let script = format!(
-                    "window.find({query:?},false,{backward},true,false,true,false);",
-                    query = query,
-                    backward = backward
-                );
-                self.active_webview()?
-                    .evaluate_script(&script)
-                    .map_err(display_error)?;
-            }
-            "shortcut" => {
-                let command = message["command"].as_str().unwrap_or_default();
-                self.handle_shortcut(command, window)?;
-            }
-            "navigate-new-tab" => {
-                let url = message["value"].as_str().unwrap_or_default();
-                self.create_tab(window, Some(url.to_string()))?;
-                self.active_id = self.tabs.last().map(|tab| tab.id).unwrap_or(self.active_id);
-            }
-            "setting" => self.update_setting(&message["key"], &message["value"], window)?,
             "undo-close" => self.undo_close(window)?,
-            "print" => self
-                .active_webview()?
-                .evaluate_script("window.print();")
-                .map_err(display_error)?,
-            "zoom-in" => self.zoom_step(0.1)?,
-            "zoom-out" => self.zoom_step(-0.1)?,
-            "zoom-reset" => self.set_zoom(1.0)?,
-            "focus-toggle" => {
-                self.focus_mode = !self.focus_mode;
-                if self.focus_mode {
-                    self.panel_mode.clear();
-                    self.sidebar_pinned = false;
+            "overlay-open" => {
+                let panel = message["panel"].as_str().unwrap_or("sidebar");
+                if matches!(
+                    panel,
+                    "settings" | "downloads" | "sidebar" | "shield" | "bookmarks" | "command"
+                ) {
+                    self.panel = PanelCommandState::open(panel);
                 }
             }
-            "sidebar-toggle" | "sidebar-pin" => {
-                let state = panel_command_state("sidebar-toggle", self.current_panel_state())
-                    .ok_or_else(|| "Cannot toggle sidebar.".to_string())?;
-                if state.overlay_open {
-                    self.open_overlay(window)?;
-                } else {
-                    self.close_overlay(window)?;
-                }
-                self.sidebar_pinned = state.sidebar_pinned;
-                self.panel_mode = state.panel_mode;
+            "overlay-close" => {
+                self.close_panel();
+                self.focus_page = !message["keep_focus"].as_bool().unwrap_or(false);
             }
-            "panel-close" => self.close_settings(window)?,
-            "library-open" => {
-                self.open_overlay(window)?;
-                self.panel_mode = "library".to_string();
-                self.sidebar_pinned = true;
-            }
-            "downloads-open" => {
-                let state = panel_command_state("downloads-open", self.current_panel_state())
-                    .ok_or_else(|| "Cannot open downloads.".to_string())?;
-                self.open_overlay(window)?;
-                self.panel_mode = state.panel_mode;
-                self.sidebar_pinned = state.sidebar_pinned;
-            }
-            "downloads-clear" => {
-                self.downloads.clear();
-                self.save_downloads()?;
-            }
-            "download-remove" => {
-                let url = message["url"].as_str().unwrap_or_default();
-                self.downloads.retain(|download| download.url != url);
-                self.save_downloads()?;
-            }
-            "download-open-folder" => {
-                let path = message["path"].as_str().unwrap_or_default();
-                open_download_folder(path)?;
-            }
+            "settings" | "downloads-open" | "shield-open" | "bookmarks-open" | "command-open"
+            | "more" => self.toggle_panel(command)?,
+            "sidebar-toggle" => self.toggle_sidebar()?,
+            "search-tabs" => self.search_tabs(),
+            "focus" => self.focus_address(),
             "tab-menu" => {
-                if let Some(id) = message["id"].as_u64()
+                if let Some(id) = tab_id
                     && self.tabs.iter().any(|tab| tab.id == id)
                 {
+                    self.panel = PanelCommandState::open("context");
                     self.context_tab = Some(id);
-                    self.panel_mode = "context".to_string();
-                    self.sidebar_pinned = true;
                 }
             }
-            "workspace-create" => {
-                let name = message["name"].as_str().unwrap_or_default();
-                self.create_workspace(name, window)?;
-            }
-            "workspace-switch" => {
-                let name = message["name"].as_str().unwrap_or_default();
-                self.switch_workspace(name, window)?;
-            }
-            "workspace-sleep" => self.hibernate_workspace(window)?,
             "tab-sleep" => {
-                if let Some(id) = message["id"].as_u64() {
+                if let Some(id) = tab_id {
                     self.sleep_tab(id, window)?;
                 }
-                self.panel_mode = "sidebar".to_string();
-                self.context_tab = None;
-                self.sidebar_pinned = true;
             }
-            "tab-sleep-others" => {
+            "sleep-others" | "tab-sleep-others" => {
+                if command == "tab-sleep-others" {
+                    self.close_panel();
+                }
                 self.sleep_other_tabs()?;
-                self.panel_mode = "sidebar".to_string();
-                self.context_tab = None;
-                self.sidebar_pinned = true;
             }
             "tab-group" => {
-                if let (Some(id), Some(name)) = (message["id"].as_u64(), message["name"].as_str()) {
-                    self.set_tab_group(id, name)?;
+                if let Some(id) = tab_id {
+                    self.set_tab_group(id, &text("name"))?;
                 }
             }
-            "tab-close-others" => self.close_other_tabs()?,
-            "split-toggle" => self.toggle_split()?,
+            "tab-close-others" => {
+                if let Some(id) = tab_id
+                    && self.tabs.iter().any(|tab| tab.id == id)
+                {
+                    self.switch_tab(id)?;
+                    self.close_other_tabs()?;
+                }
+            }
+            "new-workspace" => {
+                let mut name = text("name");
+                if name.trim().is_empty() {
+                    name = next_workspace_name(&self.groups.workspaces);
+                }
+                self.create_workspace(&name, window)?;
+            }
+            "workspace-switch" => self.switch_workspace(&text("name"), window)?,
+            "workspace-sleep" => self.hibernate_workspace(window)?,
+            "split-toggle" => self.toggle_split(window)?,
             "split-with" => {
-                if let Some(id) = message["id"].as_u64() {
+                if let Some(id) = tab_id {
                     self.split_with(id)?;
                 }
             }
@@ -1051,46 +1033,75 @@ impl Browser {
                     .ok_or_else(|| "Split ratio must be a number.".to_string())?;
                 self.set_split_ratio(ratio)?;
             }
-            "reader-toggle" => self.toggle_reader()?,
-            "reader-exit" => self.exit_reader()?,
-            "reader-state" => {
-                let enabled = message["enabled"]
-                    .as_bool()
-                    .ok_or_else(|| "Reader state must be a boolean.".to_string())?;
-                if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == self.active_id) {
-                    tab.reader_mode = enabled;
+            "reader" | "reader-toggle" => {
+                if self.active_tab()?.is_new_tab {
+                    return Err("Open a web page to use reader mode.".to_string());
                 }
+                self.toggle_reader()?;
+            }
+            "reader-exit" => self.exit_reader()?,
+            "focus-mode" | "focus-toggle" => self.compact_mode = !self.compact_mode,
+            "devtools" => self.toggle_eruda()?,
+            "print" => self
+                .active_webview()?
+                .evaluate_script("window.print();")
+                .map_err(display_error)?,
+            "find" | "find-open" if message["value"].is_null() => {
+                if self.layout() == LayoutMode::Rail {
+                    self.panel = PanelCommandState::open("command");
+                } else {
+                    self.close_panel();
+                    self.find_open = true;
+                }
+                self.pending_scripts
+                    .push("if(window.showFindBar)window.showFindBar();".to_string());
+            }
+            "find" => {
+                let query = text("value");
+                let backward = message["backward"].as_bool().unwrap_or(false);
+                // JSON string literals are valid JavaScript; Rust's Debug
+                // escaping is not for every character.
+                let script = format!(
+                    "window.find({},false,{backward},true,false,true,false);",
+                    json!(query)
+                );
+                self.active_webview()?
+                    .evaluate_script(&script)
+                    .map_err(display_error)?;
+            }
+            "find-close" => {
+                self.find_open = false;
+                self.focus_page = true;
+            }
+            "zoom-in" => self.zoom_step(0.1)?,
+            "zoom-out" => self.zoom_step(-0.1)?,
+            "zoom-reset" => self.set_zoom(1.0)?,
+            "set-setting" => self.update_setting(&message["key"], &message["value"])?,
+            "downloads-clear" => {
+                self.downloads.clear();
+                self.save_downloads()?;
+            }
+            "download-remove" => {
+                let url = text("url");
+                self.downloads.retain(|download| download.url != url);
+                self.save_downloads()?;
+            }
+            "download-open-folder" => {
+                let requested = message["path"].as_str().map(PathBuf::from);
+                // Only paths that Francium itself recorded may be revealed.
+                let known = requested.filter(|path| {
+                    self.downloads
+                        .iter()
+                        .any(|download| download.path.as_ref() == Some(path))
+                });
+                open_download_folder(known.as_deref())?;
             }
             "bookmark-toggle" => self.toggle_bookmark(Vec::new())?,
             "bookmark-add" => self.add_bookmark(parse_tags(&message["tags"]))?,
-            "bookmark-remove" => {
-                let url = message["url"].as_str().unwrap_or_default();
-                self.remove_bookmark(url)?;
-            }
-            "focus" => {
-                self.close_settings(window)?;
-                self.focus_address()?;
-            }
-            "favicon" => {
-                if let Some(id) = message["id"].as_u64() {
-                    let value = message["value"].as_str().unwrap_or_default().to_string();
-                    if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) {
-                        tab.favicon = value;
-                    }
-                }
-            }
-            "privacy" => {
-                if let (Some(id), Some(kind)) = (message["id"].as_u64(), message["kind"].as_str()) {
-                    let domain = message["domain"].as_str().and_then(normalize_domain);
-                    if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) {
-                        tab.privacy.record(kind, domain.as_deref());
-                        self.session_privacy.record(kind, domain.as_deref());
-                    }
-                }
-            }
-            _ => return Err("Unknown toolbar command.".to_string()),
+            "bookmark-remove" => self.remove_bookmark(&text("url"))?,
+            _ => return Err(format!("Unknown toolbar command: {command}")),
         }
-        self.sync_active(previous_id, window)
+        Ok(())
     }
 
     fn create_tab(&mut self, window: &Window, initial_url: Option<String>) -> Result<u64, String> {
@@ -1105,7 +1116,7 @@ impl Browser {
         } else {
             "Loading...".to_string()
         };
-        let bounds = ui::bounds(window);
+        let bounds = ui::bounds(window, self.layout(), self.find_open);
         self.tabs.push(Tab {
             id,
             title,
@@ -1210,7 +1221,7 @@ impl Browser {
             .with_ipc_handler({
                 let proxy = self.proxy.clone();
                 move |request| {
-                    let _ = proxy.send_event(AppEvent::Ui(request.body().clone()));
+                    let _ = proxy.send_event(AppEvent::Page(id, request.body().clone()));
                 }
             })
             .with_document_title_changed_handler(move |title| {
@@ -1325,7 +1336,8 @@ impl Browser {
         let Some(closed) = self.closed_tabs.pop() else {
             return Ok(());
         };
-        let id = self.create_tab(window, Some(closed.url))?;
+        let url = (!closed.url.is_empty()).then_some(closed.url);
+        let id = self.create_tab(window, url)?;
         let index = closed.index.min(self.tabs.len().saturating_sub(1));
         let tab = self
             .tabs
@@ -1382,35 +1394,6 @@ impl Browser {
         tab.is_new_tab = false;
         tab.reader_mode = false;
         tab.blocked_http = None;
-        Ok(())
-    }
-
-    fn handle_shortcut(&mut self, command: &str, window: &Window) -> Result<(), String> {
-        match command {
-            "new" => self.new_tab(window)?,
-            "close-active" => self.close_tab(self.active_id, window)?,
-            "focus" => self.focus_address()?,
-            "back" => self.back()?,
-            "forward" => self.forward()?,
-            "reload" => self.reload()?,
-            "next" => self.next_tab()?,
-            "undo-close" => self.undo_close(window)?,
-            "reader-toggle" => self.toggle_reader()?,
-            "print" => self
-                .active_webview()?
-                .evaluate_script("window.print();")
-                .map_err(display_error)?,
-            "focus-mode" => self.compact_mode = !self.compact_mode,
-            "find" => self
-                .shell
-                .evaluate_script("window.openFindBar();")
-                .map_err(display_error)?,
-            "zoom-in" => self.zoom_step(0.1)?,
-            "zoom-out" => self.zoom_step(-0.1)?,
-            "zoom-reset" => self.set_zoom(1.0)?,
-            "devtools" => self.toggle_eruda()?,
-            _ => {}
-        }
         Ok(())
     }
 
@@ -1553,11 +1536,14 @@ impl Browser {
                 tab.visible = true;
             }
         }
-        if previous_id != self.active_id
-            && let Some(active) = self.tabs.iter_mut().find(|tab| tab.id == self.active_id)
-        {
-            active.last_active = Instant::now();
+        if previous_id != self.active_id {
+            for tab in &mut self.tabs {
+                if tab.id == self.active_id || tab.id == previous_id {
+                    tab.last_active = Instant::now();
+                }
+            }
         }
+        self.apply_layout(window)?;
         self.render()?;
         for tab in &mut self.tabs {
             if !visible_ids.contains(&tab.id) && tab.visible {
@@ -1574,6 +1560,47 @@ impl Browser {
         if !self.ui_ready {
             return Ok(());
         }
+        let state = self.ui_state()?;
+        let panel = self.panel.name();
+        let layout = self.layout();
+        let mut script = format!("window.updateState({state});");
+        match panel {
+            "settings" => script.push_str(&format!(
+                "window.showFranciumSettings({});",
+                state["settings"]
+            )),
+            "downloads" => script.push_str(&format!(
+                "window.showFranciumDownloads({});",
+                state["downloads"]
+            )),
+            _ => {}
+        }
+        if panel == "sidebar" || layout == LayoutMode::Sidebar {
+            script.push_str(&format!("window.showFranciumSidebar({state});"));
+        }
+        if panel.is_empty() {
+            script.push_str("window.closeFranciumOverlay();");
+        }
+        self.shell
+            .evaluate_script(&script)
+            .map_err(display_error)?;
+
+        let active = self.active_tab()?;
+        if let Some(webview) = &active.webview
+            && active.is_new_tab
+        {
+            let mut stats = self.session_privacy.value();
+            stats["shield_active"] = json!(self.settings.block_ads_trackers);
+            webview
+                .evaluate_script(&format!(
+                    "if(window.updateSessionStats)window.updateSessionStats({stats});"
+                ))
+                .map_err(display_error)?;
+        }
+        Ok(())
+    }
+
+    fn ui_state(&self) -> Result<Value, String> {
         let active = self.active_tab()?;
         let now = Instant::now();
         let can_back = active
@@ -1586,16 +1613,52 @@ impl Browser {
             .as_ref()
             .and_then(|webview| webview.can_go_forward().ok())
             .unwrap_or(false);
-        let state = json!({
+        let library_open = self.panel.name() == "bookmarks";
+        let bookmarks = if library_open {
+            self.bookmarks
+                .iter()
+                .rev()
+                .take(500)
+                .map(|bookmark| {
+                    json!({
+                        "url": bookmark.url,
+                        "title": bookmark.title,
+                        "tags": bookmark.tags,
+                    })
+                })
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
+        let history = if library_open {
+            self.history
+                .iter()
+                .rev()
+                .take(500)
+                .map(|entry| {
+                    json!({
+                        "url": entry.url,
+                        "title": entry.title,
+                        "visited_at": entry.visited_at,
+                    })
+                })
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
+        Ok(json!({
             "active": self.active_id,
             "url": active.url,
+            "is_new_tab": active.is_new_tab,
+            "layout": self.layout().as_str(),
+            "panel": self.panel.name(),
+            "context_tab": self.context_tab,
+            "glass_ui": self.settings.glass_ui,
+            "settings": settings_ui_value(&self.settings),
             "privacy": self.session_privacy.value(),
             "shield_active": self.settings.block_ads_trackers,
             "compact_mode": self.compact_mode,
-            "focus_mode": self.focus_mode,
-            "vertical_tabs": self.settings.vertical_tabs,
-            "overlay_open": self.overlay_open,
-            "sidebar_pinned": self.sidebar_pinned,
+            "find_open": self.find_open,
             "active_workspace": self.groups.active_workspace,
             "workspaces": self.groups.workspaces,
             "bookmark_active": self.bookmarks.iter().any(|bookmark| bookmark.url == active.url),
@@ -1603,51 +1666,28 @@ impl Browser {
             "split": self.split_view.is_some(),
             "can_back": can_back,
             "can_forward": can_forward,
-            "downloads": self.downloads.iter().rev().take(50).map(|entry| json!({
-                "filename": entry.filename,
-                "url": entry.url,
-                "status": entry.status,
+            "can_reopen": !self.closed_tabs.is_empty(),
+            "bookmarks": bookmarks,
+            "history": history,
+            "downloads": self.downloads.iter().rev().take(50).map(|download| json!({
+                "filename": download.filename,
+                "url": download.url,
+                "status": download.status,
+                "path": download.path.as_ref().map(|path| path.to_string_lossy()),
             })).collect::<Vec<_>>(),
-            "tabs": self.tabs.iter().map(|tab| {
-                json!({
-                    "id": tab.id,
-                    "title": tab.title,
-                    "url": tab.url,
-                    "favicon": tab.favicon,
-                    "hibernated": tab.webview.is_none(),
-                    "workspace": tab.workspace,
-                    "group": tab.group,
-                    "dimmed": tab.id != self.active_id
-                        && now.saturating_duration_since(tab.last_active) >= Duration::from_secs(300),
-                })
-            }).collect::<Vec<Value>>(),
-        });
-        let script = format!("window.updateState({});", state);
-        self.shell.evaluate_script(&script).map_err(display_error)?;
-        let more_script = format!(
-            "if(window.updateMore)window.updateMore({});",
-            self.more_open
-        );
-        self.shell
-            .evaluate_script(&more_script)
-            .map_err(display_error)?;
-        let overlay = self.overlay_state_value(self.active_id);
-        let overlay_script =
-            format!("if(window.__franciumSetPanelState)window.__franciumSetPanelState({overlay});");
-        self.shell
-            .evaluate_script(&overlay_script)
-            .map_err(display_error)?;
-        if let Some(webview) = &active.webview {
-            if active.is_new_tab {
-                let stats = self.session_privacy.value();
-                let stats_script =
-                    format!("if(window.updateSessionStats)window.updateSessionStats({stats});");
-                webview
-                    .evaluate_script(&stats_script)
-                    .map_err(display_error)?;
-            }
-        }
-        Ok(())
+            "tabs": self.tabs.iter().map(|tab| json!({
+                "id": tab.id,
+                "title": tab.title,
+                "url": tab.url,
+                "favicon": tab.favicon,
+                "is_new_tab": tab.is_new_tab,
+                "hibernated": tab.webview.is_none(),
+                "workspace": tab.workspace,
+                "group": tab.group,
+                "dimmed": tab.id != self.active_id
+                    && now.saturating_duration_since(tab.last_active) >= Duration::from_secs(300),
+            })).collect::<Vec<_>>(),
+        }))
     }
 
     fn target_bounds(&self, id: u64, bounds: ui::ContentBounds) -> ui::ViewBounds {
@@ -1690,97 +1730,6 @@ impl Browser {
             return vec![split.first, split.second];
         }
         vec![self.active_id]
-    }
-
-    fn overlay_state_value(&self, tab_id: u64) -> Value {
-        let is_active = tab_id == self.active_id;
-        let active = self.tabs.iter().find(|tab| tab.id == tab_id);
-        let split = self.split_view.and_then(|split| {
-            let side = if split.first == tab_id {
-                Some("left")
-            } else if split.second == tab_id {
-                Some("right")
-            } else {
-                None
-            }?;
-            Some(json!({
-                "side": side,
-                "ratio": split.ratio,
-                "left_width": (self.shell_width * split.ratio).round(),
-            }))
-        });
-        let panel_open = is_active && (self.sidebar_pinned || !self.panel_mode.is_empty());
-        let bookmarks = if is_active && self.panel_mode == "library" {
-            self.bookmarks
-                .iter()
-                .rev()
-                .take(1000)
-                .map(|bookmark| {
-                    json!({
-                        "url": bookmark.url,
-                        "title": bookmark.title,
-                        "tags": bookmark.tags,
-                    })
-                })
-                .collect::<Vec<_>>()
-        } else {
-            Vec::new()
-        };
-        let history = if is_active && self.panel_mode == "library" {
-            self.history
-                .iter()
-                .rev()
-                .take(2000)
-                .map(|entry| {
-                    json!({
-                        "url": entry.url,
-                        "title": entry.title,
-                        "visited_at": entry.visited_at,
-                    })
-                })
-                .collect::<Vec<_>>()
-        } else {
-            Vec::new()
-        };
-        json!({
-            "active": self.active_id,
-            "open": panel_open,
-            "pinned": self.sidebar_pinned,
-            "mode": if is_active { self.panel_mode.as_str() } else { "" },
-            "focus_mode": self.focus_mode,
-            "compact_mode": self.compact_mode,
-            "active_workspace": self.groups.active_workspace,
-            "workspaces": self.groups.workspaces,
-            "tab_count": self.tabs.len(),
-            "hibernated_count": self.tabs.iter().filter(|tab| tab.webview.is_none()).count(),
-            "context_tab": if is_active { self.context_tab } else { None },
-            "window_width": self.shell_width.max(1.0),
-            "split": split.unwrap_or(Value::Null),
-            "settings": settings_ui_value(&self.settings),
-            "more_open": self.more_open,
-            "current_url": active.map(|tab| tab.url.as_str()).unwrap_or(""),
-            "current_title": active.map(|tab| tab.title.as_str()).unwrap_or(""),
-            "bookmarks": bookmarks,
-            "history": history,
-            "downloads": self.downloads.iter().rev().take(50).map(|download| json!({
-                "filename": download.filename,
-                "url": download.url,
-                "status": download.status,
-                "path": download.path.as_ref().map(|path| path.to_string_lossy()),
-            })).collect::<Vec<_>>(),
-            "tabs": self.tabs.iter().map(|tab| json!({
-                "id": tab.id,
-                "title": tab.title,
-                "url": tab.url,
-                "favicon": tab.favicon,
-                "hibernated": tab.webview.is_none(),
-                "workspace": tab.workspace,
-                "group": tab.group,
-                "dimmed": tab.id != self.active_id
-                    && Instant::now().saturating_duration_since(tab.last_active)
-                        >= Duration::from_secs(300),
-            })).collect::<Vec<_>>(),
-        })
     }
 
     fn create_workspace(&mut self, input: &str, window: &Window) -> Result<(), String> {
@@ -1859,8 +1808,7 @@ impl Browser {
                 tab.visible = false;
             }
         }
-        self.save_groups()?;
-        self.render()
+        self.save_groups()
     }
 
     fn sleep_tab(&mut self, id: u64, window: &Window) -> Result<(), String> {
@@ -1912,8 +1860,6 @@ impl Browser {
     fn close_other_tabs(&mut self) -> Result<(), String> {
         self.tabs.retain(|tab| tab.id == self.active_id);
         self.split_view = None;
-        self.context_tab = None;
-        self.panel_mode = "sidebar".to_string();
         self.save_groups()
     }
 
@@ -1925,12 +1871,10 @@ impl Browser {
             .find(|tab| tab.id == id)
             .ok_or_else(|| "Cannot find the tab to group.".to_string())?;
         tab.group = Some(group);
-        self.panel_mode = "sidebar".to_string();
-        self.context_tab = None;
         self.save_groups()
     }
 
-    fn toggle_split(&mut self) -> Result<(), String> {
+    fn toggle_split(&mut self, window: &Window) -> Result<(), String> {
         if self.split_view.is_some() {
             return self.close_split();
         }
@@ -1938,8 +1882,13 @@ impl Browser {
             .tabs
             .iter()
             .find(|tab| tab.id != self.active_id && tab.workspace == self.groups.active_workspace)
-            .ok_or_else(|| "Open another tab in this workspace before splitting.".to_string())?;
-        self.split_with(other.id)
+            .map(|tab| tab.id);
+        // With a single tab, split beside a fresh one instead of failing.
+        let other = match other {
+            Some(id) => id,
+            None => self.create_tab(window, None)?,
+        };
+        self.split_with(other)
     }
 
     fn split_with(&mut self, other_id: u64) -> Result<(), String> {
@@ -1960,9 +1909,6 @@ impl Browser {
             second: other_id,
             ratio: self.groups.split_ratio,
         });
-        self.context_tab = None;
-        self.panel_mode.clear();
-        self.sidebar_pinned = false;
         self.save_groups()
     }
 
@@ -2249,15 +2195,70 @@ fn save_downloads(path: &Path, downloads: &[DownloadEntry]) -> Result<(), String
     save_json_file(path, &json!({"downloads": entries}))
 }
 
-fn open_download_folder(path: &str) -> Result<(), String> {
-    let path = Path::new(path);
-    let folder = path.parent().unwrap_or(path);
-    std::process::Command::new("explorer.exe")
-        .arg(format!("/select,{path}", path = path.display()))
+fn open_download_folder(path: Option<&Path>) -> Result<(), String> {
+    let mut explorer = std::process::Command::new("explorer.exe");
+    match path {
+        // explorer.exe needs the quotes around the path only, which the
+        // standard argument quoting cannot express.
+        Some(path) if path.exists() => {
+            explorer.raw_arg(format!("/select,\"{}\"", path.display()));
+        }
+        _ => {
+            let downloads = std::env::var_os("USERPROFILE")
+                .map(PathBuf::from)
+                .ok_or_else(|| "The Downloads folder is unavailable.".to_string())?
+                .join("Downloads");
+            explorer.arg(downloads);
+        }
+    }
+    explorer
         .spawn()
         .map_err(|error| format!("Cannot open download folder: {error}"))?;
-    let _ = folder;
     Ok(())
+}
+
+fn next_workspace_name(existing: &[String]) -> String {
+    let mut index = existing.len() + 1;
+    loop {
+        let name = format!("Workspace {index}");
+        if !existing.contains(&name) {
+            return name;
+        }
+        index += 1;
+    }
+}
+
+/// Shortcuts that `ui/navigation.js` may forward from a web page.
+fn is_page_shortcut(command: &str) -> bool {
+    matches!(
+        command,
+        "new"
+            | "close-active"
+            | "focus"
+            | "search-tabs"
+            | "next"
+            | "reload"
+            | "undo-close"
+            | "reader-toggle"
+            | "zoom-in"
+            | "zoom-out"
+            | "zoom-reset"
+            | "print"
+            | "find"
+            | "focus-mode"
+            | "devtools"
+            | "back"
+            | "forward"
+    )
+}
+
+/// One bounded line per entry, so the log cannot be forged or flooded.
+fn sanitize_log_entry(entry: &str) -> String {
+    entry
+        .chars()
+        .filter(|character| !character.is_control())
+        .take(300)
+        .collect()
 }
 
 fn is_dangerous_download(filename: &str) -> bool {
@@ -2403,6 +2404,8 @@ fn settings_ui_value(settings: &Settings) -> Value {
         "tab_hibernate_minutes": settings.tab_hibernate_minutes,
         "strict_https": settings.strict_https,
         "vertical_tabs": settings.vertical_tabs,
+        "layout_mode": settings.layout_mode.as_str(),
+        "glass_ui": settings.glass_ui,
     })
 }
 
@@ -2439,6 +2442,23 @@ fn updated_settings(current: &Settings, key: &str, value: &Value) -> Result<Sett
             settings.vertical_tabs = value
                 .as_bool()
                 .ok_or_else(|| "vertical_tabs must be a boolean.".to_string())?;
+            if settings.vertical_tabs {
+                settings.layout_mode = LayoutMode::Sidebar;
+            } else if settings.layout_mode == LayoutMode::Sidebar {
+                settings.layout_mode = LayoutMode::Topbar;
+            }
+        }
+        "layout_mode" => {
+            settings.layout_mode = value
+                .as_str()
+                .and_then(LayoutMode::parse)
+                .ok_or_else(|| "layout_mode must be topbar, sidebar, or rail.".to_string())?;
+            settings.vertical_tabs = settings.layout_mode == LayoutMode::Sidebar;
+        }
+        "glass_ui" => {
+            settings.glass_ui = value
+                .as_bool()
+                .ok_or_else(|| "glass_ui must be a boolean.".to_string())?;
         }
         _ => return Err(format!("Unknown setting: {key}")),
     }
@@ -2491,6 +2511,14 @@ fn load_settings(path: &Path) -> Result<Settings, String> {
         },
         strict_https: setting_bool(&value, "strict_https", false)?,
         vertical_tabs: setting_bool(&value, "vertical_tabs", false)?,
+        layout_mode: match value.get("layout_mode") {
+            None => LayoutMode::Topbar,
+            Some(value) => value
+                .as_str()
+                .and_then(LayoutMode::parse)
+                .ok_or_else(|| format!("Invalid layout_mode in {}.", path.display()))?,
+        },
+        glass_ui: setting_bool(&value, "glass_ui", false)?,
     })
 }
 
@@ -2717,6 +2745,8 @@ fn save_settings(path: &Path, settings: &Settings) -> Result<(), String> {
         "tab_hibernate_minutes": settings.tab_hibernate_minutes,
         "strict_https": settings.strict_https,
         "vertical_tabs": settings.vertical_tabs,
+        "layout_mode": settings.layout_mode.as_str(),
+        "glass_ui": settings.glass_ui,
     }))
     .map_err(|error| format!("Cannot serialize settings: {error}"))?;
     fs::write(path, content).map_err(|error| format!("Cannot save {}: {error}", path.display()))
@@ -3002,6 +3032,85 @@ mod tests {
         let loaded = load_settings(&path).unwrap();
         fs::remove_file(path).unwrap();
         assert!(loaded.vertical_tabs);
+    }
+
+    #[test]
+    fn layout_and_glass_settings_default_serialize_and_validate() {
+        let defaults = Settings::default();
+        assert_eq!(settings_ui_value(&defaults)["layout_mode"], "topbar");
+        assert_eq!(settings_ui_value(&defaults)["glass_ui"], false);
+
+        let path =
+            std::env::temp_dir().join(format!("francium-layout-{}.json", std::process::id()));
+        save_settings(&path, &defaults).unwrap();
+        let saved: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved["layout_mode"], "topbar");
+        assert_eq!(saved["glass_ui"], false);
+
+        let rail = updated_settings(&defaults, "layout_mode", &json!("rail")).unwrap();
+        let rail = updated_settings(&rail, "glass_ui", &json!(true)).unwrap();
+        save_settings(&path, &rail).unwrap();
+        let loaded = load_settings(&path).unwrap();
+        assert_eq!(loaded.layout_mode, LayoutMode::Rail);
+        assert!(loaded.glass_ui);
+
+        // Files written by earlier releases have neither key.
+        fs::write(&path, r#"{"vertical_tabs":true}"#).unwrap();
+        let legacy = load_settings(&path).unwrap();
+        assert_eq!(legacy.effective_layout(), LayoutMode::Sidebar);
+        assert!(!legacy.glass_ui);
+        fs::write(&path, r#"{"layout_mode":"floating"}"#).unwrap();
+        assert!(load_settings(&path).is_err());
+        fs::remove_file(path).unwrap();
+
+        assert!(updated_settings(&defaults, "layout_mode", &json!("floating")).is_err());
+        assert!(updated_settings(&defaults, "glass_ui", &json!("yes")).is_err());
+    }
+
+    #[test]
+    fn layout_mode_and_vertical_tabs_stay_consistent() {
+        let defaults = Settings::default();
+        let sidebar = updated_settings(&defaults, "vertical_tabs", &json!(true)).unwrap();
+        assert_eq!(sidebar.layout_mode, LayoutMode::Sidebar);
+        let topbar = updated_settings(&sidebar, "layout_mode", &json!("topbar")).unwrap();
+        assert!(!topbar.vertical_tabs);
+        assert_eq!(topbar.effective_layout(), LayoutMode::Topbar);
+    }
+
+    #[test]
+    fn panel_commands_toggle_and_switch_without_getting_stuck() {
+        let closed = PanelCommandState::default();
+        let step = |command: &str, state: &PanelCommandState| {
+            panel_command_state(command, state.clone()).unwrap()
+        };
+        let more = step("more", &closed);
+        assert!(more.is_overlay());
+        assert_eq!(more.name(), "more");
+        // Choosing the sidebar from the More menu must open it, not close it.
+        let sidebar = step("sidebar-toggle", &more);
+        assert_eq!(sidebar.name(), "sidebar");
+        let settings = step("settings", &sidebar);
+        assert_eq!(settings.name(), "settings");
+        assert_eq!(step("settings", &settings), closed);
+        assert_eq!(step("more", &more), closed);
+        assert_eq!(step("overlay-close", &settings), closed);
+        assert!(panel_command_state("navigate", closed).is_none());
+    }
+
+    #[test]
+    fn web_pages_can_only_forward_navigation_shortcuts() {
+        assert!(is_page_shortcut("new"));
+        assert!(is_page_shortcut("search-tabs"));
+        for command in [
+            "set-setting",
+            "downloads-clear",
+            "download-open-folder",
+            "bookmark-remove",
+            "settings",
+        ] {
+            assert!(!is_page_shortcut(command), "{command}");
+        }
+        assert_eq!(sanitize_log_entry("click:more\nforged"), "click:moreforged");
     }
 
     #[test]

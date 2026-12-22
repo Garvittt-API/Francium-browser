@@ -107,6 +107,7 @@ fn keyboard_command(key: KeyCode, modifiers: ModifiersState) -> Option<&'static 
         (true, false, false, KeyCode::KeyT) => Some("new"),
         (true, false, false, KeyCode::KeyW) => Some("close-active"),
         (true, false, false, KeyCode::KeyL) => Some("focus"),
+        (true, false, false, KeyCode::KeyK) => Some("search-tabs"),
         (true, false, false, KeyCode::Tab) => Some("next"),
         (true, false, true, KeyCode::KeyR) => Some("reader-toggle"),
         (true, false, false, KeyCode::KeyR) => Some("reload"),
@@ -121,6 +122,7 @@ fn keyboard_command(key: KeyCode, modifiers: ModifiersState) -> Option<&'static 
         (false, false, false, KeyCode::F5) => Some("reload"),
         (false, false, false, KeyCode::F11) => Some("focus-mode"),
         (false, false, false, KeyCode::F12) => Some("devtools"),
+        (false, false, false, KeyCode::Escape) => Some("overlay-close"),
         _ => None,
     }
 }
