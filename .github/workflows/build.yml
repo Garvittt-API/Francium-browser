@@ -16,6 +16,15 @@ jobs:
         with:
           components: rustfmt
       - uses: Swatinem/rust-cache@v2
+      - name: Temporary diagnostics
+        shell: bash
+        run: |
+          cargo fmt
+          git -c core.autocrlf=false diff --ignore-space-at-eol -- src > fmt.patch
+          python scripts/ci-emit-tmp.py notice fmt fmt.patch
+          cargo test 2>&1 | grep -v "^ *Compiling\|^ *Download" | head -c 60000 > test.txt
+          python scripts/ci-emit-tmp.py warning test test.txt
+          git checkout -q -- src
       - run: cargo fmt --check
       - run: cargo test
       - name: Check UI scripts
