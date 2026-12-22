@@ -169,6 +169,22 @@ struct SplitView {
     ratio: f64,
 }
 
+/// Every WebView shares one context, so they must all use identical browser arguments.
+fn webview_builder(context: &mut WebContext) -> WebViewBuilder<'_> {
+    let builder = WebViewBuilder::new_with_web_context(context);
+    // Test builds only (`--features smoke-test`): lets scripts/ui-smoke.ps1 inspect the UI.
+    #[cfg(feature = "smoke-test")]
+    let builder = match std::env::var("FRANCIUM_SMOKE_PORT") {
+        // The first two switches are wry's defaults, which this call would otherwise replace.
+        Ok(port) => builder.with_additional_browser_args(format!(
+            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
+             --autoplay-policy=no-user-gesture-required --remote-debugging-port={port}"
+        )),
+        Err(_) => builder,
+    };
+    builder
+}
+
 pub struct Browser {
     proxy: EventLoopProxy<AppEvent>,
     web_context: WebContext,
@@ -382,7 +398,7 @@ impl Browser {
 
         let ui_proxy = proxy.clone();
         let initial_bounds = ui::shell_bounds(window, settings.effective_layout(), false, false);
-        let shell = WebViewBuilder::new_with_web_context(&mut web_context)
+        let shell = webview_builder(&mut web_context)
             .with_html(ui::toolbar_html())
             .with_bounds(initial_bounds.rect())
             .with_transparent(true)
@@ -1162,7 +1178,7 @@ impl Browser {
         let download_complete_proxy = self.proxy.clone();
         let download_block_proxy = download_complete_proxy.clone();
         let strict_https = self.strict_https.clone();
-        let builder = WebViewBuilder::new_with_web_context(&mut self.web_context)
+        let builder = webview_builder(&mut self.web_context)
             .with_bounds(target_bounds.rect())
             .with_visible(false)
             .with_initialization_script(privacy_initialization_script(

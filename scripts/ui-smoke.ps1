@@ -8,10 +8,13 @@
   (bounds and Z-order), the saved JSON and ui.log. The WebView2 DevTools port
   is used only to locate elements and read state, never to click them.
 
+  Build the test binary first (normal builds never open a DevTools port):
+    cargo build --release --features smoke-test --target-dir target\smoke
+
   Do not touch the mouse or keyboard while it runs.
 #>
 param(
-    [string]$Exe = (Join-Path (Split-Path -Parent $PSScriptRoot) 'Francium.exe'),
+    [string]$Exe = (Join-Path (Split-Path -Parent $PSScriptRoot) 'target\smoke\release\Francium.exe'),
     [string]$Shots = (Join-Path ([IO.Path]::GetTempPath()) 'francium-ui-shots'),
     [int]$Port = 9333
 )
@@ -175,9 +178,9 @@ function Read-Settings { Get-Content (Join-Path $data 'Francium\settings.json') 
 # ---- Run --------------------------------------------------------------------
 $data = Join-Path ([IO.Path]::GetTempPath()) ("francium-smoke-" + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $data, $Shots -Force | Out-Null
-$previous = $env:LOCALAPPDATA, $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
+$previous = $env:LOCALAPPDATA, $env:FRANCIUM_SMOKE_PORT
 $env:LOCALAPPDATA = $data
-$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$Port"
+$env:FRANCIUM_SMOKE_PORT = "$Port"
 $process = $null
 try {
     $process = Start-Process -FilePath $Exe -PassThru
@@ -196,14 +199,6 @@ try {
         return $false
     } 30000
     Check 'toolbar started and rendered a tab' $found
-    if (-not $found) {
-        Start-Sleep -Seconds 5
-        Shot '98-late'
-        try { $results.Add('targets: ' + ((Invoke-WebRequest "http://127.0.0.1:$Port/json" -UseBasicParsing).Content -replace 'data:[^"]{80,}', 'data:...')) }
-        catch { $results.Add("devtools port: $($_.Exception.Message)") }
-        foreach ($child in Get-Children) { $results.Add("child visible=$($child.Visible) $($child.X),$($child.Y) $($child.W)x$($child.H)") }
-        $results.Add("webview processes: " + ((Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Select-Object -First 1).CommandLine))
-    }
     if (-not $found) { throw 'The toolbar WebView never became ready.' }
     $script:scale = [double](Js 'window.devicePixelRatio')
     Start-Sleep -Seconds 2
@@ -346,7 +341,7 @@ finally {
     }
     else { Check 'ui.log exists' $false }
     if ($process -and -not $process.HasExited) { Stop-Process -Id $process.Id -Force }
-    $env:LOCALAPPDATA, $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = $previous
+    $env:LOCALAPPDATA, $env:FRANCIUM_SMOKE_PORT = $previous
     $results.Add("FAILURES: $script:failures")
     Set-Content (Join-Path $Shots 'results.txt') $results
     Write-Host "Screenshots and results: $Shots"

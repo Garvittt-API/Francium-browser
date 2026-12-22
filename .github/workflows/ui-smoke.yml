@@ -4,6 +4,9 @@ on:
   push:
     branches: [arena/a9467631-francium-browser]
 
+permissions:
+  contents: write # temporary: uploads screenshots as an unreferenced git blob
+
 jobs:
   windows:
     runs-on: windows-latest
@@ -38,16 +41,21 @@ jobs:
         shell: pwsh
         run: |
           try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { Write-Host $_ }
+          cargo build --release --features smoke-test --target-dir target\smoke
+          if ($LASTEXITCODE) { exit 1 }
           ./scripts/ui-smoke.ps1 -Shots "$env:RUNNER_TEMP\shots"
           $code = $LASTEXITCODE
           $text = (Get-Content "$env:RUNNER_TEMP\shots\results.txt" -Raw).Replace('%','%25').Replace("`r",'').Replace("`n",'%0A')
           Write-Host "::notice title=smoke::$text"
           exit $code
-      - name: Screenshots 1
+      - name: Upload screenshots
         if: always()
         shell: pwsh
-        run: ./scripts/ci-shots.ps1 -Folder "$env:RUNNER_TEMP\shots" -Skip 0
-      - name: Screenshots 2
-        if: always()
-        shell: pwsh
-        run: ./scripts/ci-shots.ps1 -Folder "$env:RUNNER_TEMP\shots" -Skip 8
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          Compress-Archive -Path "$env:RUNNER_TEMP\shots\*" -DestinationPath shots.zip
+          $body = @{ encoding = 'base64'; content = [Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\shots.zip")) } | ConvertTo-Json -Compress
+          Set-Content blob.json $body
+          $sha = gh api "repos/$env:GITHUB_REPOSITORY/git/blobs" --input blob.json --jq .sha
+          Write-Host "::notice title=shots-blob::$sha"

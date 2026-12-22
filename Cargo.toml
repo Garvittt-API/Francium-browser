@@ -8,6 +8,10 @@ description = "Francium Browser"
 name = "Francium"
 path = "src/main.rs"
 
+[features]
+# Test builds only: allows scripts/ui-smoke.ps1 to open a local DevTools port.
+smoke-test = []
+
 [dependencies]
 serde_json = "1.0.157"
 tao = "0.38.0"
