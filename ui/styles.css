@@ -329,6 +329,7 @@ body[class*="layout"] #context-menu { position: fixed; }
 
 .card-downloads .list { min-height: 96px; }
 .list { overflow: auto; }
+.card-body, .side-list, .list, #more-menu { scrollbar-width: thin; scrollbar-color: var(--track) transparent; }
 .row { display: flex; align-items: center; gap: 8px; min-height: 50px; border-top: 1px solid var(--line); }
 .row > .icon { color: var(--muted); }
 .row-copy { min-width: 0; flex: 1; display: grid; gap: 2px; }
@@ -410,6 +411,7 @@ body[class*="layout"] #context-menu { position: fixed; }
 #sidebar.docked { z-index: 15; animation: none; }
 body.find-open #sidebar { top: 116px; }
 body.rail-mode #sidebar { top: 0; left: 52px; }
+body.rail-mode .side-foot .orb { display: none; } /* the rail already shows it */
 .side-search {
   height: 38px; flex: 0 0 38px; display: flex; align-items: center; gap: 9px; padding: 0 9px 0 12px;
   border: 1px solid var(--line); border-radius: 12px; background: var(--input); color: var(--muted);
