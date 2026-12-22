@@ -613,7 +613,7 @@
         const size = node.getBoundingClientRect();
         const point = francium.menuPoint;
         node.style.left = `${Math.max(8, Math.min(point.x, view.clientWidth - size.width - 8))}px`;
-        node.style.top = `${Math.max(8, Math.min(point.y + 8, view.clientHeight - size.height - 8))}px`;
+        node.style.top = `${Math.max(46, Math.min(point.y + 8, view.clientHeight - size.height - 8))}px`;
       }
     };
   };

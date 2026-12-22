@@ -133,8 +133,12 @@ fn keyboard_command(key: KeyCode, modifiers: ModifiersState) -> Option<&'static 
         (true, false, false, KeyCode::Equal) => Some("zoom-in"),
         (true, false, false, KeyCode::Minus) => Some("zoom-out"),
         (true, false, false, KeyCode::Digit0) => Some("zoom-reset"),
-        (false, true, false, KeyCode::ArrowLeft) => Some("back"),
-        (false, true, false, KeyCode::ArrowRight) => Some("forward"),
+        (false, true, false, KeyCode::ArrowLeft) | (false, false, false, KeyCode::Backspace) => {
+            Some("back")
+        }
+        (false, true, false, KeyCode::ArrowRight) | (false, false, true, KeyCode::Backspace) => {
+            Some("forward")
+        }
         (false, false, false, KeyCode::F5) => Some("reload"),
         (false, false, false, KeyCode::F11) => Some("focus-mode"),
         (false, false, false, KeyCode::F12) => Some("devtools"),
@@ -175,6 +179,14 @@ mod tests {
             Some("search-tabs")
         );
         assert_eq!(keyboard_command(KeyCode::ArrowLeft, alt), Some("back"));
+        assert_eq!(
+            keyboard_command(KeyCode::Backspace, ModifiersState::empty()),
+            Some("back")
+        );
+        assert_eq!(
+            keyboard_command(KeyCode::Backspace, ModifiersState::SHIFT),
+            Some("forward")
+        );
         assert_eq!(keyboard_command(KeyCode::ArrowRight, alt), Some("forward"));
         assert_eq!(
             keyboard_command(KeyCode::F5, ModifiersState::empty()),

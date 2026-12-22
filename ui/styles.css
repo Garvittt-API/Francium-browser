@@ -6,7 +6,7 @@
   --green: #16a34a;
   --amber: #d97706;
   --blue: #2563eb;
-  --base: #f2f3f5;
+  --base: #f3f4f6;
   --rail: #ffffff;
   --rail-line: rgba(15,20,30,.08);
   --panel: #f6f7f9;
@@ -98,8 +98,9 @@ hr { height: 1px; margin: 5px 6px; border: 0; background: var(--line); }
   position: fixed; z-index: 32; inset: 0 auto 0 0; width: 58px; display: flex; flex-direction: column;
   align-items: center; gap: 4px; padding: 7px 0 10px; background: var(--rail);
   border-right: 1px solid var(--rail-line);
+  overflow: hidden auto; scrollbar-width: none; scroll-behavior: smooth;
 }
-.rail-group { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.rail-group { flex-shrink: 0; display: flex; flex-direction: column; align-items: center; gap: 8px; }
 .rail-group + .rail-group { margin-top: 12px; }
 .rail-spacer { flex: 1; min-height: 4px; }
 .rail-btn {
@@ -107,9 +108,10 @@ hr { height: 1px; margin: 5px 6px; border: 0; background: var(--line); }
   padding: 0; border: 0; border-radius: 12px; background: transparent; color: var(--icon);
   transition: background 120ms ease, opacity 120ms ease;
 }
-.rail-btn .icon { width: 19px; height: 19px; flex-basis: 19px; opacity: .72; }
+.rail-btn .icon { width: 18px; height: 18px; flex-basis: 18px; opacity: .72; }
 .rail-btn:hover:not(:disabled) { background: var(--hover); color: var(--icon-hover); }
-.rail-btn:hover .icon { opacity: 1; }
+.rail-btn:hover:not(:disabled) .icon { opacity: 1; }
+.rail-btn:disabled .icon { opacity: 1; }
 /* The active button keeps its circle under the pointer. */
 .rail-btn.current, .rail-btn.current:hover:not(:disabled) { border-radius: 50%; background: var(--on-bg); color: var(--on-fg); }
 .rail-btn.current .icon { opacity: 1; }
@@ -119,33 +121,22 @@ hr { height: 1px; margin: 5px 6px; border: 0; background: var(--line); }
   line-height: 14px; text-align: center; font-variant-numeric: tabular-nums; pointer-events: none;
 }
 #rail-tabs small { background: var(--muted); color: var(--rail); }
-.mark {
-  width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%; color: #fff;
-  font-weight: 800; font-size: 14px; line-height: 1;
-  background: linear-gradient(135deg, #ff8a5c 0%, #ff5a36 45%, #27346b 100%); pointer-events: none;
-}
-/* The settings button: a colourful theme orb. */
-.orb {
-  width: 26px; height: 26px; border-radius: 50%; pointer-events: none;
-  background: conic-gradient(#ff5a36, #fbbf24, #22c55e, #38bdf8, #8b5cf6, #ec4899, #ff5a36);
-  box-shadow: inset 0 0 0 1px rgba(255,255,255,.25);
-}
-#rail-settings.current { background: var(--hover); }
+.mark, .mark img { width: 28px; height: 28px; display: block; pointer-events: none; }
 #zoom-chip {
   padding: 2px 5px; border-radius: 8px; background: var(--hover); font-size: 10px;
   font-variant-numeric: tabular-nums;
 }
-body.compact-mode .rail-btn:not(#rail-home):not(#rail-more) { display: none; }
+body.compact-mode .rail-btn:not(#rail-logo):not(#rail-more) { display: none; }
 
-/* ---- Window controls ---------------------------------------------------- */
-/* Over the page, so they carry a faint backing: a light icon must stay
-   readable on a white site in the dark theme. */
-.window-controls {
-  position: fixed; z-index: 55; top: 6px; right: 8px; display: flex; border-radius: 10px;
-  background: color-mix(in srgb, var(--base) 82%, transparent);
+/* ---- Top strip and window controls ------------------------------------- */
+/* Opaque, and no page reaches under it. */
+#titlebar {
+  position: fixed; z-index: 31; top: 0; left: 0; right: 0; height: 38px; display: flex;
+  justify-content: flex-end; align-items: flex-start; padding: 6px 8px 0 0; background: var(--base);
 }
+.window-controls { display: flex; }
 .win {
-  width: 42px; height: 32px; display: grid; place-items: center; padding: 0; border: 0;
+  width: 42px; height: 30px; display: grid; place-items: center; padding: 0; border: 0;
   border-radius: 8px; background: transparent; color: var(--win-icon);
 }
 .win svg {
@@ -155,15 +146,23 @@ body.compact-mode .rail-btn:not(#rail-home):not(#rail-more) { display: none; }
 .win:hover { background: var(--win-hover); }
 #win-close:hover { background: #e81123; color: #fff; }
 
-@media (max-height: 540px) {
+/* Short windows: tighter first, and the rail scrolls if that is not enough. */
+@media (max-height: 640px) {
   .rail-group { gap: 2px; }
-  .rail-group + .rail-group { margin-top: 2px; }
+  .rail-group + .rail-group { margin-top: 3px; }
   .rail-btn { width: 32px; height: 32px; flex-basis: 32px; }
+}
+@media (max-height: 480px) {
+  #rail { gap: 2px; padding-top: 6px; }
+  .rail-group { gap: 0; }
+  .rail-group + .rail-group { margin-top: 1px; }
+  .rail-btn { width: 28px; height: 28px; flex-basis: 28px; }
+  .mark, .mark img { width: 22px; height: 22px; }
 }
 
 /* ---- Find bar ----------------------------------------------------------- */
 #findbar {
-  position: fixed; z-index: 11; top: 8px; left: 66px; right: 148px; height: 44px; display: flex;
+  position: fixed; z-index: 11; top: 46px; left: 66px; right: 8px; height: 44px; display: flex;
   align-items: center; justify-content: flex-end; gap: 3px; padding: 0 8px; border: 1px solid var(--line);
   border-radius: 14px; background: var(--float);
 }
@@ -176,7 +175,7 @@ body.pinned #findbar { left: 326px; }
 #find-input:focus, .field:focus { border-color: var(--francium-accent); }
 
 /* ---- Overlay layer: everything right of the rail ------------------------ */
-#overlay-layer { position: fixed; z-index: 20; inset: 0 0 0 58px; }
+#overlay-layer { position: fixed; z-index: 20; inset: 38px 0 0 58px; }
 #scrim { position: absolute; inset: 0; background: var(--scrim); backdrop-filter: blur(6px); animation: fade 130ms ease; }
 /* A message alone does not dim the page. */
 #overlay-layer.bare #scrim { background: transparent; backdrop-filter: none; }
@@ -270,7 +269,7 @@ body.pinned #overlay-layer { left: 318px; }
 /* ---- Floating omnibox ---------------------------------------------------- */
 /* Centred on the window, not on the area beside the rail. */
 .card-command {
-  position: fixed; top: 9vh; left: 50%; transform: translateX(-50%); width: clamp(320px, 640px, 80vw);
+  position: fixed; top: max(46px, 9vh); left: 50%; transform: translateX(-50%); width: clamp(320px, 640px, 80vw);
   display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: auto;
   animation: fade 120ms ease-out;
 }
@@ -338,7 +337,7 @@ body.pinned #overlay-layer { left: 318px; }
 
 #more-menu, .context-menu { width: 234px; display: flex; flex-direction: column; padding: 6px; }
 .context-menu { z-index: 36; }
-#more-menu { max-height: calc(100vh - 80px); overflow: auto; }
+#more-menu { max-height: calc(100vh - 100px); overflow: auto; }
 #more-menu button, .context-menu > button {
   min-height: 31px; display: flex; align-items: center; gap: 10px; padding: 0 9px; border: 0;
   border-radius: 8px; background: transparent; text-align: left;
@@ -350,13 +349,13 @@ body.pinned #overlay-layer { left: 318px; }
 
 /* ---- Tabs and workspaces flyout ------------------------------------------ */
 #sidebar {
-  position: fixed; z-index: 25; top: 8px; left: 66px; width: 280px; max-height: 70vh; display: flex;
+  position: fixed; z-index: 25; top: 46px; left: 66px; width: 280px; max-height: min(70vh, calc(100vh - 54px)); display: flex;
   flex-direction: column; gap: 9px; padding: 11px; border: 1px solid var(--line); border-radius: 16px;
   background: var(--float); box-shadow: var(--hi), var(--shadow); animation: slide 140ms ease-out;
 }
 /* `vertical_tabs` pins it as a second column. */
 #sidebar.docked {
-  z-index: 15; top: 0; bottom: 0; left: 58px; width: 260px; max-height: none; border-width: 0 1px 0 0;
+  z-index: 15; top: 38px; bottom: 0; left: 58px; width: 260px; max-height: none; border-width: 0 1px 0 0;
   border-radius: 0; background: var(--rail); box-shadow: none; animation: none;
 }
 .side-head, .side-foot { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
@@ -418,7 +417,7 @@ body:not(.overlay-open):not(.pinned) #tooltip {
   white-space: normal; text-align: center;
 }
 #notice {
-  position: fixed; z-index: 50; left: 50%; top: 14px; transform: translateX(-50%); max-width: 80vw;
+  position: fixed; z-index: 50; left: 50%; top: 46px; transform: translateX(-50%); max-width: 80vw;
   padding: 6px 13px; overflow: hidden; border-radius: 999px; background: #20232b; color: #fff;
   box-shadow: var(--shadow); font-size: 12px; white-space: nowrap; text-overflow: ellipsis;
   pointer-events: none;

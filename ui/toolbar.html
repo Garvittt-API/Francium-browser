@@ -57,15 +57,25 @@
     <symbol id="i-win-close" viewBox="0 0 16 16"><path d="m3.500 3.500 9 9M12.500 3.500l-9 9"/></symbol>
   </svg>
 
-  <div id="window-controls" class="window-controls">
-    <button class="win" id="win-min" data-cmd="window_minimize" aria-label="Minimize"><svg viewBox="0 0 16 16"><use href="#i-win-min"/></svg></button>
-    <button class="win" id="win-max" data-cmd="window_toggle_maximize" aria-label="Maximize"><svg viewBox="0 0 16 16"><use href="#i-win-max"/></svg></button>
-    <button class="win" id="win-close" data-cmd="window_close" aria-label="Close"><svg viewBox="0 0 16 16"><use href="#i-win-close"/></svg></button>
-  </div>
+  <header id="titlebar">
+    <div id="window-controls" class="window-controls">
+      <button class="win" id="win-min" data-cmd="window_minimize" aria-label="Minimize"><svg viewBox="0 0 16 16"><use href="#i-win-min"/></svg></button>
+      <button class="win" id="win-max" data-cmd="window_toggle_maximize" aria-label="Maximize"><svg viewBox="0 0 16 16"><use href="#i-win-max"/></svg></button>
+      <button class="win" id="win-close" data-cmd="window_close" aria-label="Close"><svg viewBox="0 0 16 16"><use href="#i-win-close"/></svg></button>
+    </div>
+  </header>
 
   <nav id="rail" aria-label="Browser rail">
     <div class="rail-group">
-      <button class="rail-btn" id="rail-home" data-cmd="home" data-tip="Home" aria-label="Francium home"><span class="mark">F</span></button>
+      <button class="rail-btn" id="rail-logo" data-cmd="home" data-tip="Home" aria-label="Francium home"><picture class="mark"><source media="(prefers-color-scheme: dark)" srcset="__FRANCIUM_LOGO_MARK_DARK__"><img src="__FRANCIUM_LOGO_MARK__" alt="" draggable="false"></picture></button>
+    </div>
+    <div class="rail-group">
+      <button class="rail-btn" id="rail-back" data-cmd="back" data-tip="Back" aria-label="Back"><svg class="icon"><use href="#i-back"/></svg></button>
+      <button class="rail-btn" id="rail-forward" data-cmd="forward" data-tip="Forward" aria-label="Forward"><svg class="icon"><use href="#i-forward"/></svg></button>
+      <button class="rail-btn" id="rail-reload" data-cmd="reload" data-tip="Reload" aria-label="Reload"><svg class="icon"><use href="#i-reload"/></svg></button>
+      <button class="rail-btn" id="rail-home" data-cmd="home" data-tip="Home" aria-label="Home"><svg class="icon"><use href="#i-home"/></svg></button>
+    </div>
+    <div class="rail-group">
       <button class="rail-btn" id="rail-tabs" data-cmd="sidebar-toggle" data-tip="Tabs" aria-label="Tabs and workspaces"><svg class="icon"><use href="#i-tabs"/></svg><small id="rail-tab-count">1</small></button>
     </div>
     <div class="rail-group">
@@ -79,7 +89,7 @@
     <div class="rail-group">
       <button class="rail-btn" id="rail-reader" data-cmd="reader-toggle" data-tip="Reader" aria-label="Reader mode"><svg class="icon"><use href="#i-book"/></svg></button>
       <button class="rail-btn" id="rail-more" data-cmd="more" data-tip="More" aria-label="More tools"><svg class="icon"><use href="#i-grid"/></svg></button>
-      <button class="rail-btn" id="rail-settings" data-cmd="settings" data-tip="Settings" aria-label="Settings"><span class="orb"></span></button>
+      <button class="rail-btn" id="rail-settings" data-cmd="settings" data-tip="Settings" aria-label="Settings"><svg class="icon"><use href="#i-gear"/></svg></button>
     </div>
   </nav>
 

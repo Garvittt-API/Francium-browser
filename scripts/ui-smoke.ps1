@@ -203,19 +203,49 @@ function Shell-Covers([int]$x, [int]$y) {
     $inside = Shell-Region { param($region) [Native]::PtInRegion($region, $x, $y) }
     return ($null -eq $inside) -or $inside
 }
-# Rail and window buttons belong to the shell; the middle belongs to the page.
+# Rail and top strip belong to the shell; everything below and right is the page's.
 function Test-Union([int]$rail = 58) {
     $width, $height = Client-Size
     $edge = if ([Native]::IsZoomed($script:window)) { 0 } else { Px 6 }
-    $controls = $width - (Px 148)
     ($null -ne (Shell-Region { 1 })) -and
     (Shell-Covers $edge (Px 200)) -and (Shell-Covers ((Px $rail) - 1) (Px 200)) -and
     (-not (Shell-Covers (Px $rail) (Px 200))) -and
-    (Shell-Covers $controls $edge) -and (Shell-Covers ($width - $edge - 1) ((Px 44) - 1)) -and
-    (-not (Shell-Covers ($controls - 1) (Px 20))) -and (-not (Shell-Covers ($width - (Px 70)) (Px 44))) -and
+    (Shell-Covers (Px 400) $edge) -and (Shell-Covers (Px 400) ((Px 38) - 1)) -and
+    (Shell-Covers ($width - $edge - 1) ((Px 38) - 1)) -and
+    (-not (Shell-Covers (Px 400) (Px 38))) -and (-not (Shell-Covers ($width - (Px 70)) (Px 38))) -and
     (-not (Shell-Covers ([int]($width / 2)) ([int]($height / 2)))) -and
     ($edge -eq 0 -or -not (Shell-Covers ($edge - 1) (Px 200)))
 }
+# No page pixel may lie under the strip or be claimed by the shell.
+function Test-Unobstructed {
+    foreach ($page in Get-Pages) {
+        if ($page.Y -lt (Px 38)) { return $false }
+        foreach ($fx in 0.0, 0.25, 0.5, 0.75, 1.0) {
+            foreach ($fy in 0.0, 0.05, 0.5, 1.0) {
+                if (Shell-Covers ([int]($page.X + $fx * ($page.W - 1))) ([int]($page.Y + $fy * ($page.H - 1)))) { return $false }
+            }
+        }
+    }
+    return $true
+}
+function Disabled([string]$id) { Js "document.getElementById('$id').disabled" }
+function Nav-State { "back=$(-not (Disabled 'rail-back')) forward=$(-not (Disabled 'rail-forward'))" }
+function Check-Url([string]$name, [string]$part) {
+    $ok = Wait-Until { (Page-Js "location.href.includes('$part') && document.readyState==='complete'") -eq $true } 15000
+    Check $name $ok (Page-Js 'location.href')
+    Start-Sleep -Milliseconds 800
+}
+# The mouse's back (1) or forward (2) button at a client position.
+function Side-Click([double]$x, [double]$y, [int]$button) {
+    $point = Screen-Point $x $y
+    [void][Native]::SetCursorPos($point.X, $point.Y)
+    Start-Sleep -Milliseconds 150
+    [Native]::mouse_event(0x0080, 0, 0, $button, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 80
+    [Native]::mouse_event(0x0100, 0, 0, $button, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 900
+}
+
 function Test-OverlayOpen([string]$name, [string]$selector) {
     $open = Wait-Until { (Region-Rects) -eq 'full' }
     $top = (Get-Children)[0].Handle -eq $script:shell
@@ -235,7 +265,7 @@ function Region-Of($page) {
     return [Native]::GetWindowRgnBox($page.Handle, [ref]$box)   # 0: no region, 3: complex
 }
 function Px([double]$value) { [int][Math]::Round($value * $script:scale) }
-function Test-Framed([int]$left = 66, [int]$top = 8) {
+function Test-Framed([int]$left = 66, [int]$top = 46) {
     Wait-Until {
         $width, $height = Client-Size
         $p = (Get-Pages)[0]
@@ -318,7 +348,7 @@ function Set-Theme([int]$light) {
 function Page-Target {
     Get-Targets | Where-Object { $_.webSocketDebuggerUrl -ne $script:shellSocket } | Where-Object {
         (Invoke-Cdp $_.webSocketDebuggerUrl 'document.visibilityState') -eq 'visible'
-    } | Select-Object -First 1
+    } | Sort-Object { (State 'is_new_tab') -ne $true -and $_.url -eq 'about:blank' } | Select-Object -First 1
 }
 function Page-Js([string]$expression) {
     $target = Page-Target
@@ -378,17 +408,22 @@ try {
     $width, $height = Client-Size
     $outer = Window-Rect
     Check 'the window has no title bar or native border' ($outer.Right - $outer.Left -eq $width -and $outer.Bottom - $outer.Top -eq $height) "window=$($outer.Right - $outer.Left)x$($outer.Bottom - $outer.Top) client=${width}x$height"
-    Check 'the region is the rail plus the window buttons' (Test-Union)
+    Check 'the region is the rail plus the top strip' (Test-Union)
+    Check 'no page pixel is under the strip or the shell' (Test-Unobstructed)
+    $mark = Js "(()=>{const i=document.querySelector('#rail-logo img');return [i.complete,i.naturalWidth,i.getBoundingClientRect().width,i.currentSrc.startsWith('data:image/png;base64,'),!!document.querySelector('#rail-settings use[href=\'#i-gear\']'),!document.querySelector('.orb')].join()})()"
+    Check 'the rail shows the logo mark and a settings gear' ($mark -eq 'true,84,28,true,true,true') $mark
+    $strip = Pixel 400 20
+    Check 'the top strip is opaque #08090b' ((Hex $strip) -eq '#08090b') (Hex $strip)
     Info "normal region $(Region-Rects) client=${width}x$height dpi=$([Native]::GetDpiForWindow($window))"
-    Check 'the page is inset at x=66 y=8' (Test-Framed) "page=$((Get-Pages)[0].X),$((Get-Pages)[0].Y) $((Get-Pages)[0].W)x$((Get-Pages)[0].H)"
+    Check 'the page is inset at x=66 y=46' (Test-Framed) "page=$((Get-Pages)[0].X),$((Get-Pages)[0].Y) $((Get-Pages)[0].W)x$((Get-Pages)[0].H)"
     Check 'the page window has a rounded region (SetWindowRgn)' ((Region-Of (Get-Pages)[0]) -eq 3)
     Check 'DWM accepted the rounded-corner preference' (@(Get-Content (Join-Path $data 'Francium\ui.log') | Where-Object { $_ -like 'chrome:dwm-corner=0x00000000*' }).Count -eq 1) (@(Get-Content (Join-Path $data 'Francium\ui.log') -TotalCount 1) -join '')
     $gap = Pixel 62 400
     Check 'the outer frame is #08090b in dark mode' ((Hex $gap) -eq '#08090b') (Hex $gap)
     Shot '01-start-dark'
     Go 'https://example.com' 'example.com'
-    $corner = Pixel 66.5 8.5
-    $inside = Pixel 90 30
+    $corner = Pixel 66.5 46.5
+    $inside = Pixel 90 68
     Check 'the page corner is really rounded on screen' ((Hex $corner) -eq '#08090b' -and (Hex $inside) -ne '#08090b') "corner=$(Hex $corner) inside=$(Hex $inside)"
     Shot '02-page-dark'
 
@@ -426,15 +461,15 @@ try {
     # Window buttons at the top right; the page keeps every other click.
     $width, $height = Client-Size
     $placed = Js "(()=>{const r=i=>document.getElementById(i).getBoundingClientRect();const c=r('win-close'),m=r('win-max'),n=r('win-min');return [n.width,n.height,n.top,innerWidth-c.right,m.left-n.right,c.left-m.right,document.querySelectorAll('#rail .win').length].join()})()"
-    Check 'three 42x32 buttons sit at top 6, right 8, outside the rail' ($placed -eq '42,32,6,8,0,0,0') $placed
+    Check 'three 42x30 buttons sit at top 6, right 8, outside the rail' ($placed -eq '42,30,6,8,0,0,0') $placed
     foreach ($id in 'win-min', 'win-max', 'win-close') {
         $x, $y = Locate "#$id"
-        Check "$id is hit-testable at the top right" ($x -gt ($width / $scale) - 148 -and $y -lt 44 -and [Native]::IsChild($script:shell, [Native]::WindowFromPoint((Screen-Point $x $y))))
+        Check "$id is hit-testable at the top right" ($x -gt ($width / $scale) - 140 -and $y -lt 38 -and [Native]::IsChild($script:shell, [Native]::WindowFromPoint((Screen-Point $x $y))))
     }
     [void](Page-Js "(()=>{window.__hits=[];addEventListener('mousedown',e=>__hits.push(Math.round(e.clientX)+','+Math.round(e.clientY)),true);return 1})()")
     Click-At (($width / $scale) / 2) (($height / $scale) / 2)
     Click-At (($width / $scale) - 70) 70
-    Click-At 90 20
+    Click-At 90 60
     Check 'clicks in the middle, under the buttons and left of them reach the page' ([int](Page-Js '__hits.length') -eq 3) (Page-Js '__hits.join(" ")')
     $before = Window-Rect
     $x, $y = Locate '#win-min'
@@ -442,6 +477,75 @@ try {
     Drag $from.X $from.Y -150 90
     $after = Window-Rect
     Check 'dragging from a window button does not move the window' ($before.Left -eq $after.Left -and $before.Top -eq $after.Top -and -not [Native]::IsIconic($window))
+
+    # History buttons, keys and mouse side buttons.
+    $width, $height = Client-Size
+    $mx = ($width / $scale) / 2; $my = ($height / $scale) / 2
+    Go 'https://example.com' 'example.com'
+    Go 'https://example.org' 'example.org'
+    Check 'back is enabled and forward disabled after navigating' (Wait-Until { (Nav-State) -eq 'back=True forward=False' }) (Nav-State)
+    Click '#rail-back'
+    Check-Url 'the rail back button goes back' 'example.com'
+    Check 'forward is enabled after going back' (Wait-Until { -not (Disabled 'rail-forward') }) (Nav-State)
+    Click '#rail-forward'
+    Check-Url 'the rail forward button goes forward' 'example.org'
+    foreach ($reload in @(@('the rail reload button', { Click '#rail-reload' }), @('F5', { Press @(0x74) }), @('Ctrl+R', { Press @(0x11, 0x52) }))) {
+        [void](Page-Js 'window.__mark=1')
+        & $reload[1]
+        Check "$($reload[0]) reloads" (Wait-Until { (Page-Js "typeof window.__mark==='undefined' && document.readyState==='complete'") -eq $true } 15000)
+        Start-Sleep -Milliseconds 800
+    }
+    Click '#rail-home'
+    Check 'the rail home button opens the new tab page' (Wait-Until { (State 'is_new_tab') -eq $true } 10000)
+    Start-Sleep -Seconds 1
+    Click '#rail-back'
+    Check-Url 'back returns from the new tab page' 'example.org'
+    Click-At $mx $my
+    Press @(0x12, 0x25)
+    Check-Url 'Alt+Left goes back' 'example.com'
+    Press @(0x12, 0x27)
+    Check-Url 'Alt+Right goes forward' 'example.org'
+    Click-At $mx $my
+    Press @(0x08)
+    Check-Url 'Backspace on a page goes back' 'example.com'
+    [void](Page-Js "(()=>{const i=document.createElement('input');i.id='typed';i.value='ab';document.body.prepend(i);i.focus();i.setSelectionRange(2,2);return 1})()")
+    Click-Page '#typed'
+    # The click gives the page the keyboard. The page draws over the field, so
+    # focus() puts the caret in it.
+    [void](Page-Js "(()=>{const i=document.getElementById('typed');i.focus();i.setSelectionRange(2,2);return 1})()")
+    Press @(0x08)
+    Check 'Backspace while typing only deletes' ((Page-Js "document.getElementById('typed')?.value") -eq 'a' -and (Page-Js 'location.hostname') -eq 'example.com') (Page-Js "document.getElementById('typed')?.value")
+    Click '#rail-forward'
+    Check-Url 'forward again' 'example.org'
+    $spots = @(@('the page', $mx, $my), @('the rail', 29, 560), @('the frame gap', 62, 400), @('the top strip', 400, 20))
+    foreach ($spot in $spots) {
+        Side-Click $spot[1] $spot[2] 1
+        Check-Url "mouse back button over $($spot[0])" 'example.com'
+        Side-Click $spot[1] $spot[2] 2
+        Check-Url "mouse forward button over $($spot[0])" 'example.org'
+    }
+    $before = Window-Rect
+    $from = Screen-Point 400 20
+    Drag $from.X $from.Y 100 60
+    $after = Window-Rect
+    Check 'dragging the empty top strip moves the window' ([Math]::Abs($after.Left - $before.Left - 100) -le 20 -and [Math]::Abs($after.Top - $before.Top - 60) -le 20) "moved $($after.Left - $before.Left),$($after.Top - $before.Top)"
+    Start-Sleep -Seconds 1
+    $point = Screen-Point 400 20
+    [void][Native]::SetCursorPos($point.X, $point.Y)
+    foreach ($i in 1..2) {
+        [Native]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero); [Native]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+        Start-Sleep -Milliseconds 80
+    }
+    Check 'double-clicking the top strip maximizes' (Wait-Until { [Native]::IsZoomed($window) })
+    Start-Sleep -Seconds 1
+    Click '#win-max'
+    [void](Wait-Until { -not [Native]::IsZoomed($window) })
+    [void][Native]::MoveWindow($window, 100, 60, 1200, 800, $true)
+    Start-Sleep -Seconds 1
+
+    Click '#rail-logo'
+    Check 'the logo button opens the new tab page' (Wait-Until { (State 'is_new_tab') -eq $true } 10000)
+    Go 'https://example.com' 'example.com'
 
     # 3. Floating omnibox.
     Click-Page 'body'
@@ -471,7 +575,7 @@ try {
     # 4. Find bar, reader mode, focus mode, split view.
     Click-Page 'body'
     Press @(0x11, 0x46)
-    Check 'find moves the page below the find bar' (Test-Framed 66 60) "page.y=$((Get-Pages)[0].Y)"
+    Check 'find moves the page below the find bar' (Test-Framed 66 98) "page.y=$((Get-Pages)[0].Y)"
     Shot '11-find'
     $width, $height = Client-Size
     $x, $y = Locate '#find-input'
@@ -488,7 +592,7 @@ try {
     Check 'F11 focus mode leaves only home and More' (Wait-Until { [int](Js "[...document.querySelectorAll('.rail-btn')].filter(b=>b.checkVisibility()).length") -eq 2 })
     Shot '13-focus'
     Press @(0x7A)
-    Check 'F11 again restores the rail' (Wait-Until { [int](Js "[...document.querySelectorAll('.rail-btn')].filter(b=>b.checkVisibility()).length") -eq 9 })
+    Check 'F11 again restores the rail' (Wait-Until { [int](Js "[...document.querySelectorAll('.rail-btn')].filter(b=>b.checkVisibility()).length") -eq 13 })
     Click '#rail-more'
     Click '#more-menu [data-cmd="split-toggle"]'
     Check 'split view shows two rounded pages' (Wait-Until { @(Get-Pages).Count -eq 2 -and @(Get-Pages | Where-Object { (Region-Of $_) -eq 3 }).Count -eq 2 }) "pages=$(@(Get-Pages).Count)"
@@ -502,6 +606,7 @@ try {
     $count = Tab-Count
     Click '#rail-tabs'
     Click '#sidebar .new-tab'
+    Check 'a new tab has no history' (Wait-Until { (Nav-State) -eq 'back=False forward=False' }) (Nav-State)
     Check 'New Tab adds a tab and opens an empty omnibox' (Wait-Until { (Tab-Count) -eq $count + 1 -and (State 'panel') -eq 'command' -and (Js "document.getElementById('command-input').value") -eq '' })
     Shot '15-new-tab'
     Press @(0x1B)
@@ -541,6 +646,7 @@ try {
     Check 'the setting is saved' (Wait-Until { (Read-Settings).vertical_tabs -eq $true })
     Press @(0x1B)
     Test-Closed 'pinned vertical tabs' 318
+    Check 'pinned tabs leave the page unobstructed' (Test-Unobstructed)
     Check 'pinned tabs shift the page to x=326' (Test-Framed 326) "page.x=$((Get-Pages)[0].X)"
     Shot '18-pinned'
     Click '#rail-more'
@@ -567,9 +673,15 @@ try {
         $dw = ($n.Right - $n.Left) - 900
         $dh = ($n.Bottom - $n.Top) - 600
         $ok = [Math]::Abs($dw - [Math]::Abs($dx)) -le 3 -and [Math]::Abs($dh - [Math]::Abs($dy)) -le 3
-        Check "resize from the $name" ($ok -and (Test-Framed) -and (Region-Of (Get-Pages)[0]) -eq 3 -and (Get-Shell).H -eq (Client-Size)[1] -and (Get-Shell).W -eq (Client-Size)[0] -and (Test-Union)) "grew by $dw x $dh region=$(Region-Rects)"
+        Check "resize from the $name" ($ok -and (Test-Framed) -and (Region-Of (Get-Pages)[0]) -eq 3 -and (Test-Unobstructed) -and (Get-Shell).H -eq (Client-Size)[1] -and (Get-Shell).W -eq (Client-Size)[0] -and (Test-Union)) "grew by $dw x $dh region=$(Region-Rects)"
     }
     Shot '19-resized'
+    # The smallest window must still reach every rail button.
+    [void][Native]::MoveWindow($window, 100, 60, 640, 420, $true)
+    Start-Sleep -Seconds 1
+    $rail = Js "(()=>{const r=document.getElementById('rail'),b=[...r.querySelectorAll('.rail-btn')];r.scrollTop=r.scrollHeight;const last=b.at(-1).getBoundingClientRect().bottom;r.scrollTop=0;return [b.length,b[0].getBoundingClientRect().top>=0,last<=innerHeight-6,r.scrollHeight,r.clientHeight].join()})()"
+    Check 'every rail button is reachable at 640x420' ($rail -like '13,true,true,*') $rail
+    Shot '23-minimum'
 
     # 8. Moving, maximizing, minimizing.
     [void][Native]::MoveWindow($window, 100, 60, 1200, 800, $true)
@@ -596,6 +708,7 @@ try {
     $width, $height = Client-Size
     Check 'maximized fills exactly the work area' ($width -eq $work.Width -and $height -eq $work.Height) "client=${width}x$height work=$($work.Width)x$($work.Height)"
     Check 'the maximized page is framed' (Test-Framed)
+    Check 'the maximized page is unobstructed' (Test-Unobstructed)
     Check 'the maximized region moves the button box and drops the inset' (Test-Union)
     Info "maximized region $(Region-Rects) client=${width}x$height"
     Check 'the maximize button shows the restore icon' (Wait-Until { (Js "document.querySelector('#win-max use').getAttribute('href')+document.getElementById('win-max').getAttribute('aria-label')") -eq '#i-win-restoreRestore' })
@@ -821,7 +934,9 @@ try {
     Check 'the session is restored' ((Tab-Count) -eq $before) "$(Tab-Count) of $before"
     Start-Sleep -Seconds 3
     $gap = Pixel 62 400
-    Check 'the outer frame is #f2f3f5 in light mode' ((Hex $gap) -eq '#f2f3f5') (Hex $gap)
+    Check 'the outer frame is #f3f4f6 in light mode' ((Hex $gap) -eq '#f3f4f6') (Hex $gap)
+    $strip = Pixel 400 20
+    Check 'the light top strip is #f3f4f6' ((Hex $strip) -eq '#f3f4f6') (Hex $strip)
     Shot '31-light'
     Click '#rail-tabs'
     Test-OverlayOpen 'light tabs flyout' '#sidebar .new-tab'

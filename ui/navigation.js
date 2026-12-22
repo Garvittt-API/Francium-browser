@@ -35,6 +35,18 @@
   };
   window.addEventListener("keydown", shortcut, true);
 
+  // Backspace goes back only when nothing is being typed and the page has not
+  // used the key itself, so this listens after the page has had its turn.
+  window.addEventListener("keydown", event => {
+    if (event.key !== "Backspace" || event.defaultPrevented || !event.isTrusted
+      || event.ctrlKey || event.altKey || event.metaKey) return;
+    const target = event.composedPath()[0];
+    if (document.designMode === "on" || target?.isContentEditable
+      || /^(INPUT|TEXTAREA|SELECT)$/.test(target?.nodeName)) return;
+    event.preventDefault();
+    post({ cmd: "shortcut", command: event.shiftKey ? "forward" : "back" });
+  });
+
   const openUrl = url => {
     if (url) post({ cmd: "navigate-new-tab", value: url });
   };
