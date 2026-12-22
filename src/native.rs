@@ -13,8 +13,9 @@ use tao::event_loop::EventLoopProxy;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
     AddScriptToExecuteOnDocumentCreatedCompletedHandler, BytesReceivedChangedEventHandler,
-    DownloadStartingEventHandler, ExecuteScriptCompletedHandler, NavigationCompletedEventHandler,
-    PermissionRequestedEventHandler, StateChangedEventHandler, take_pwstr,
+    DownloadStartingEventHandler, ExecuteScriptCompletedHandler, HistoryChangedEventHandler,
+    NavigationCompletedEventHandler, PermissionRequestedEventHandler, StateChangedEventHandler,
+    take_pwstr,
 };
 use windows_core::{BOOL, HSTRING, Interface, PWSTR};
 use wry::{WebView, WebViewExtWindows};
@@ -351,6 +352,17 @@ pub fn attach_error_page(webview: &WebView, proxy: EventLoopProxy<AppEvent>) -> 
             .add_NavigationCompleted(&handler, &mut token)
     }
     .map_err(|error| format!("Cannot watch page loads: {error}"))
+}
+
+/// Reports changes to the back and forward list, including `history.pushState`.
+pub fn attach_history(webview: &WebView, proxy: EventLoopProxy<AppEvent>) -> Result<(), String> {
+    let mut token = 0_i64;
+    let handler = HistoryChangedEventHandler::create(Box::new(move |_, _| {
+        let _ = proxy.send_event(AppEvent::HistoryChanged);
+        Ok(())
+    }));
+    unsafe { webview.webview().add_HistoryChanged(&handler, &mut token) }
+        .map_err(|error| format!("Cannot watch page history: {error}"))
 }
 
 /// The page's document title, as the engine reports it.

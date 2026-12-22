@@ -89,7 +89,8 @@
     tooltip.classList.add("visible");
   };
   document.addEventListener("pointerover", event => {
-    const target = event.target.closest?.("[data-tip]");
+    let target = event.target.closest?.("[data-tip]");
+    if (target?.disabled) target = null;
     if (target === tipTarget) return;
     hideTip();
     if (!target || !target.dataset.tip) return;
@@ -112,7 +113,7 @@
     const size = popover.getBoundingClientRect();
     const view = document.documentElement;
     popover.style.left = `${anchor.right + 14}px`;
-    popover.style.top = `${Math.max(8, Math.min(anchor.top - 8, view.clientHeight - size.height - 8))}px`;
+    popover.style.top = `${Math.max(46, Math.min(anchor.top - 8, view.clientHeight - size.height - 8))}px`;
   };
 
   const renderShield = next => {
@@ -159,6 +160,8 @@
       $(id).setAttribute("aria-pressed", String(open));
     }
     $("rail-reader").disabled = next.is_new_tab;
+    $("rail-back").disabled = !next.can_back;
+    $("rail-forward").disabled = !next.can_forward;
     $("rail-tab-count").textContent = next.tabs
       .filter(tab => tab.workspace === next.active_workspace).length;
     const maximize = $("win-max");
@@ -195,23 +198,36 @@
     button.addEventListener("click", () => send(button.dataset.cmd));
   }
 
-  // The empty parts of the rail move the window. Dragging starts only once the
-  // pointer moves, so that a double click still arrives to toggle maximize.
-  const rail = $("rail");
+  // The mouse's side buttons over the rail or the strip. Over a page, WebView2
+  // handles them itself.
+  for (const type of ["mousedown", "mouseup"]) {
+    window.addEventListener(type, event => {
+      if (event.button !== 3 && event.button !== 4) return;
+      event.preventDefault();
+      if (type === "mouseup") send(event.button === 3 ? "back" : "forward");
+    });
+  }
+
+  // The empty parts of the rail and the top strip move the window. Dragging
+  // starts only once the pointer moves, so that a double click still arrives to
+  // toggle maximize.
   const onBackground = event => event.button === 0 && !event.target.closest("button");
   let dragFrom = null;
-  rail.addEventListener("mousedown", event => {
-    dragFrom = onBackground(event) ? { x: event.screenX, y: event.screenY } : null;
-  });
+  const handles = [$("rail"), $("titlebar")];
+  for (const handle of handles) {
+    handle.addEventListener("mousedown", event => {
+      dragFrom = onBackground(event) ? { x: event.screenX, y: event.screenY } : null;
+    });
+    handle.addEventListener("dblclick", event => {
+      if (onBackground(event)) send("window_toggle_maximize");
+    });
+  }
   window.addEventListener("mouseup", () => { dragFrom = null; });
   window.addEventListener("mousemove", event => {
     if (!dragFrom || !(event.buttons & 1)) return;
     if (Math.hypot(event.screenX - dragFrom.x, event.screenY - dragFrom.y) < 4) return;
     dragFrom = null;
     send("window_drag");
-  });
-  rail.addEventListener("dblclick", event => {
-    if (onBackground(event)) send("window_toggle_maximize");
   });
 
   $("shield-exception").addEventListener("click", () => {
@@ -302,7 +318,12 @@
       }
       return;
     }
-    const command = shortcut(event);
+    let command = shortcut(event);
+    // Backspace navigates only when no panel is open and nothing is being typed.
+    if (event.key === "Backspace" && !event.ctrlKey && !event.altKey && !state?.panel
+      && !event.target.closest?.("input, textarea, select, [contenteditable]")) {
+      command = event.shiftKey ? "forward" : "back";
+    }
     if (!command) return;
     event.preventDefault();
     emit(command);

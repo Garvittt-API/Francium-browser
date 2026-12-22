@@ -11,6 +11,8 @@ pub const RAIL_WIDTH: f64 = 58.0;
 pub const PINNED_WIDTH: f64 = 260.0;
 /// Space between the page and the rail or window edge.
 pub const FRAME_GAP: f64 = 8.0;
+/// The strip across the top that holds the window buttons. No page reaches it.
+pub const TOP_STRIP_HEIGHT: f64 = 38.0;
 /// Corner radius of the page.
 pub const FRAME_RADIUS: f64 = 14.0;
 pub const FIND_HEIGHT: f64 = 44.0;
@@ -119,10 +121,11 @@ pub fn newtab_favicon() -> &'static str {
 /// Overlays do not change it: they are stacked above the pages instead.
 pub fn content_bounds(width: f64, height: f64, pinned: bool, find_open: bool) -> ContentBounds {
     let x = chrome_width(pinned) + FRAME_GAP;
+    let top = TOP_STRIP_HEIGHT + FRAME_GAP;
     let y = if find_open {
-        FRAME_GAP + FIND_HEIGHT + FRAME_GAP
+        top + FIND_HEIGHT + FRAME_GAP
     } else {
-        FRAME_GAP
+        top
     };
     ContentBounds {
         x,
@@ -203,12 +206,12 @@ mod tests {
     #[test]
     fn the_page_is_inset_from_the_rail_and_every_edge() {
         let page = content_bounds(1200.0, 800.0, false, false).view_bounds();
-        assert_eq!(page.physical(1.0), (66, 8, 1126, 784));
-        assert_eq!(page.physical(1.5), (99, 12, 1689, 1176));
+        assert_eq!(page.physical(1.0), (66, 46, 1126, 746));
+        assert_eq!(page.physical(1.5), (99, 69, 1689, 1119));
         let finding = content_bounds(1200.0, 800.0, false, true).view_bounds();
-        assert_eq!(finding.physical(1.0), (66, 60, 1126, 732));
+        assert_eq!(finding.physical(1.0), (66, 98, 1126, 694));
         let pinned = content_bounds(1200.0, 800.0, true, false).view_bounds();
-        assert_eq!(pinned.physical(1.0), (326, 8, 866, 784));
+        assert_eq!(pinned.physical(1.0), (326, 46, 866, 746));
         // Smaller than the chrome: never negative.
         let tiny = content_bounds(40.0, 4.0, false, false).view_bounds();
         assert_eq!((tiny.width, tiny.height), (0.0, 0.0));

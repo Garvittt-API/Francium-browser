@@ -69,6 +69,10 @@ pub enum AppEvent {
     LoadFailed(i32),
     /// The close button of the frameless window.
     CloseWindow,
+    /// A command raised by the main window itself, such as a mouse side button.
+    Shortcut(&'static str),
+    /// A tab's back or forward list changed.
+    HistoryChanged,
 }
 
 /// A question shown in the toolbar overlay. Dismissing it gives the safe
@@ -391,7 +395,10 @@ impl Browser {
             .map_err(|error| format!("Cannot create {}: {error}", data_directory.display()))?;
         // Before any WebView exists, so that they are sized to the final client area.
         let dark = window.theme() == Theme::Dark;
-        let chrome = window_chrome::install(window, dark)?;
+        let side_proxy = proxy.clone();
+        let chrome = window_chrome::install(window, dark, move |command| {
+            let _ = side_proxy.send_event(AppEvent::Shortcut(command));
+        })?;
         let session_file = data_directory.join("session.json");
         let settings_file = data_directory.join("settings.json");
         let groups_file = data_directory.join("groups.json");
@@ -690,6 +697,8 @@ impl Browser {
             } => self.permission_asked(request, tab, &url, name)?,
             // Handled by the event loop, which owns the process.
             AppEvent::CloseWindow => {}
+            AppEvent::Shortcut(command) => self.hotkey(command, window)?,
+            AppEvent::HistoryChanged => self.render()?,
             AppEvent::LoadFailed(status) => {
                 append_ui_log(&self.ui_log_file, &format!("load-failed:{status}"))?;
             }
@@ -1677,6 +1686,7 @@ impl Browser {
             .map_err(|error| format!("Cannot create tab: {error}"))?;
         native::attach_downloads(&webview, id, self.proxy.clone(), self.transfers.clone())?;
         native::attach_error_page(&webview, self.proxy.clone())?;
+        native::attach_history(&webview, self.proxy.clone())?;
         self.permission_requests
             .attach(&webview, id, self.proxy.clone())?;
         let tab = self
@@ -1844,6 +1854,10 @@ impl Browser {
 
     fn home(&mut self) -> Result<(), String> {
         let tab = self.active_tab_mut()?;
+        // Loading it again would add a history entry that goes nowhere.
+        if tab.is_new_tab {
+            return Ok(());
+        }
         let html = ui::newtab_html();
         tab.webview
             .as_ref()

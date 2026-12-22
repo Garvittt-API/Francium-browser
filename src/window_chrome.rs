@@ -13,15 +13,13 @@ use std::cell::RefCell;
 
 use tao::platform::windows::WindowExtWindows;
 use tao::window::Window;
+
+use crate::ui::{FIND_HEIGHT, FRAME_GAP, TOP_STRIP_HEIGHT};
 use wry::{WebView, WebViewExtWindows};
 
 /// Width of the resize zone along each edge, in logical pixels.
 pub const RESIZE_BORDER: f64 = 6.0;
 
-/// The box at the top right that the shell keeps for the window buttons, in
-/// logical pixels.
-pub const CONTROLS_WIDTH: f64 = 148.0;
-pub const CONTROLS_HEIGHT: f64 = 44.0;
 
 const WM_GETMINMAXINFO: u32 = 0x0024;
 const WM_ERASEBKGND: u32 = 0x0014;
@@ -29,6 +27,7 @@ const WM_NCCALCSIZE: u32 = 0x0083;
 const WM_NCHITTEST: u32 = 0x0084;
 const WM_NCACTIVATE: u32 = 0x0086;
 const WM_SYSCOMMAND: u32 = 0x0112;
+const WM_XBUTTONDOWN: u32 = 0x020b;
 const SC_KEYMENU: usize = 0xf100;
 
 const HTLEFT: isize = 10;
@@ -168,6 +167,7 @@ pub struct Frame {
 thread_local! {
     // The window procedure runs on the UI thread, the only writer.
     static FRAME: RefCell<Frame> = RefCell::new(Frame::default());
+    static SIDE_BUTTON: RefCell<Option<Box<dyn Fn(&'static str)>>> = RefCell::new(None);
 }
 
 /// COLORREF is `0x00BBGGRR`.
@@ -185,7 +185,7 @@ fn palette(dark: bool) -> (u32, u32, u32) {
         )
     } else {
         (
-            rgb(0xf2, 0xf3, 0xf5),
+            rgb(0xf3, 0xf4, 0xf6),
             rgb(0xff, 0xff, 0xff),
             rgb(0xd8, 0xdb, 0xe2),
         )
@@ -212,6 +212,15 @@ pub fn hit_test(window: Rect, x: i32, y: i32, border: i32) -> Option<isize> {
         (_, _, _, true) => HTBOTTOM,
         _ => return None,
     })
+}
+
+/// The mouse's back and forward buttons, from a `WM_XBUTTONDOWN` parameter.
+pub fn side_button_command(wparam: usize) -> Option<&'static str> {
+    match (wparam >> 16) & 0xffff {
+        1 => Some("back"),
+        2 => Some("forward"),
+        _ => None,
+    }
 }
 
 /// Alt or F10 on their own. Alt+Space carries the space and keeps working.
@@ -327,6 +336,18 @@ unsafe extern "system" fn window_proc(
                 }
                 result
             }
+            // Over the frame only: WebView2 handles these buttons on pages.
+            WM_XBUTTONDOWN => match side_button_command(wparam) {
+                Some(command) => {
+                    SIDE_BUTTON.with_borrow(|send| {
+                        if let Some(send) = send {
+                            send(command);
+                        }
+                    });
+                    1
+                }
+                None => DefSubclassProc(hwnd, message, wparam, lparam),
+            },
             // Releasing Alt would enter the menu loop of a menu that does not
             // exist, freezing input until another key arrives.
             WM_SYSCOMMAND if is_bare_menu_key(wparam, lparam) => 0,
@@ -351,8 +372,13 @@ fn set_dark_attribute(hwnd: isize, dark: bool) -> i32 {
 
 /// Takes over the frame of an undecorated window. Returns a line for `ui.log`
 /// with the DWM results; older Windows versions reject the corner preference.
-pub fn install(window: &Window, dark: bool) -> Result<String, String> {
+pub fn install(
+    window: &Window,
+    dark: bool,
+    on_side_button: impl Fn(&'static str) + 'static,
+) -> Result<String, String> {
     let hwnd = window.hwnd();
+    SIDE_BUTTON.set(Some(Box::new(on_side_button)));
     if unsafe { SetWindowSubclass(hwnd, window_proc, SUBCLASS_ID, 0) } == 0 {
         return Err("Cannot take over the window frame.".to_string());
     }
@@ -386,9 +412,9 @@ pub fn set_frame(window: &Window, frame: Frame) {
 }
 
 /// The parts of the full-window shell that paint and take clicks while no
-/// overlay is open: the rail (with the pinned tab column), the window buttons
-/// and, while finding, the find bar. Everything else belongs to the pages and
-/// the main window underneath. Sizes in and out are physical pixels, except
+/// overlay is open: the rail (with the pinned tab column), the top strip and,
+/// while finding, the find bar. Everything else belongs to the pages and the
+/// main window underneath. Sizes in and out are physical pixels, except
 /// `chrome_width`.
 pub fn shell_areas(
     (width, height): (i32, i32),
@@ -400,7 +426,6 @@ pub fn shell_areas(
     let px = |value: f64| (value * scale).round() as i32;
     // The resize strip stays with the main window; maximised has none.
     let edge = if maximized { 0 } else { px(RESIZE_BORDER) };
-    let controls_left = (width - px(CONTROLS_WIDTH)).max(0);
     let mut areas = vec![
         Rect {
             left: edge,
@@ -409,19 +434,20 @@ pub fn shell_areas(
             bottom: height - edge,
         },
         Rect {
-            left: controls_left,
+            left: edge,
             top: edge,
             right: width - edge,
-            bottom: px(CONTROLS_HEIGHT),
+            bottom: px(TOP_STRIP_HEIGHT),
         },
     ];
     if find_open {
         // Matches `#findbar` in the stylesheet.
+        let top = TOP_STRIP_HEIGHT + FRAME_GAP;
         areas.push(Rect {
-            left: px(chrome_width + 8.0),
-            top: px(8.0),
-            right: controls_left,
-            bottom: px(52.0),
+            left: px(chrome_width + FRAME_GAP),
+            top: px(top),
+            right: width - px(FRAME_GAP),
+            bottom: px(top + FIND_HEIGHT),
         });
     }
     areas
@@ -540,6 +566,13 @@ mod tests {
     }
 
     #[test]
+    fn mouse_side_buttons_navigate_history() {
+        assert_eq!(side_button_command(1 << 16), Some("back"));
+        assert_eq!(side_button_command((2 << 16) | 0x40), Some("forward"));
+        assert_eq!(side_button_command(0), None);
+    }
+
+    #[test]
     fn only_a_bare_menu_key_is_swallowed() {
         assert!(is_bare_menu_key(SC_KEYMENU, 0));
         assert!(!is_bare_menu_key(SC_KEYMENU, b' ' as isize));
@@ -573,14 +606,14 @@ mod tests {
     }
 
     #[test]
-    fn the_shell_covers_only_the_rail_and_the_window_buttons() {
+    fn the_shell_covers_only_the_rail_and_the_top_strip() {
         assert_eq!(
             shell_areas((1200, 800), 1.0, 58.0, false, false),
-            [rect(6, 6, 58, 794), rect(1052, 6, 1194, 44)]
+            [rect(6, 6, 58, 794), rect(6, 6, 1194, 38)]
         );
         assert_eq!(
             shell_areas((1920, 1040), 1.0, 58.0, false, true),
-            [rect(0, 0, 58, 1040), rect(1772, 0, 1920, 44)]
+            [rect(0, 0, 58, 1040), rect(0, 0, 1920, 38)]
         );
     }
 
@@ -590,8 +623,8 @@ mod tests {
             shell_areas((1800, 1200), 1.5, 58.0, true, false),
             [
                 rect(9, 9, 87, 1191),
-                rect(1578, 9, 1791, 66),
-                rect(99, 12, 1578, 78)
+                rect(9, 9, 1791, 57),
+                rect(99, 69, 1788, 135)
             ]
         );
     }
@@ -600,6 +633,6 @@ mod tests {
     fn frame_colours_match_the_design() {
         assert_eq!(palette(true).0, 0x000b_0908);
         assert_eq!(palette(true).1, 0x000e_0c0b);
-        assert_eq!(palette(false).0, 0x00f5_f3f2);
+        assert_eq!(palette(false).0, 0x00f6_f4f3);
     }
 }
