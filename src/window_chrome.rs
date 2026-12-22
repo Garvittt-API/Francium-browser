@@ -23,6 +23,8 @@ const WM_ERASEBKGND: u32 = 0x0014;
 const WM_NCCALCSIZE: u32 = 0x0083;
 const WM_NCHITTEST: u32 = 0x0084;
 const WM_NCACTIVATE: u32 = 0x0086;
+const WM_SYSCOMMAND: u32 = 0x0112;
+const SC_KEYMENU: usize = 0xf100;
 
 const HTLEFT: isize = 10;
 const HTRIGHT: isize = 11;
@@ -206,6 +208,11 @@ pub fn hit_test(window: Rect, x: i32, y: i32, border: i32) -> Option<isize> {
     })
 }
 
+/// Alt or F10 on their own. Alt+Space carries the space and keeps working.
+pub fn is_bare_menu_key(wparam: usize, lparam: isize) -> bool {
+    wparam & 0xfff0 == SC_KEYMENU && lparam == 0
+}
+
 /// A maximised frameless window must stay inside the monitor work area, or it
 /// covers the taskbar and hangs over the screen edges.
 pub fn clamp_to_work_area(proposed: Rect, work: Rect) -> Rect {
@@ -314,6 +321,9 @@ unsafe extern "system" fn window_proc(
                 }
                 result
             }
+            // Releasing Alt would enter the menu loop of a menu that does not
+            // exist, freezing input until another key arrives.
+            WM_SYSCOMMAND if is_bare_menu_key(wparam, lparam) => 0,
             // -1 stops the default handler painting a caption on activation.
             WM_NCACTIVATE => DefSubclassProc(hwnd, message, wparam, -1),
             WM_ERASEBKGND => {
@@ -458,6 +468,13 @@ mod tests {
         for ((x, y), expected) in cases {
             assert_eq!(hit_test(WINDOW, x, y, 6), expected, "{x},{y}");
         }
+    }
+
+    #[test]
+    fn only_a_bare_menu_key_is_swallowed() {
+        assert!(is_bare_menu_key(SC_KEYMENU, 0));
+        assert!(!is_bare_menu_key(SC_KEYMENU, b' ' as isize));
+        assert!(!is_bare_menu_key(0xf060, 0));
     }
 
     #[test]
