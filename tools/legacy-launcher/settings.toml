@@ -1,0 +1,12 @@
+# Francium launcher settings; leave the path empty to auto-detect Helium.
+[helium]
+path = ""
+
+[launcher]
+aggressive = false
+
+[aggressive_flags]
+flags = [
+  "--renderer-process-limit=3",
+  "--in-process-gpu",
+]

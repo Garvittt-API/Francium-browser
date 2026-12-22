@@ -1,0 +1,5 @@
+This product, Francium, launches Helium, which is licensed under GPL-3.0.
+Source: https://github.com/imputnet/helium. This launcher (Francium) is
+separate code under MIT and does not include or modify Helium source. If you
+distribute Helium binaries with this launcher, GPL-3.0 requires you publish
+their corresponding source.

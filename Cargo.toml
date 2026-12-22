@@ -1,0 +1,22 @@
+[package]
+name = "francium"
+version = "0.1.1"
+edition = "2024"
+description = "Francium Browser"
+
+[[bin]]
+name = "Francium"
+path = "src/main.rs"
+
+[features]
+# Test builds only: allows scripts/ui-smoke.ps1 to open a local DevTools port.
+smoke-test = []
+
+[dependencies]
+serde_json = "1.0.157"
+tao = "0.38.0"
+url = "2.5.9"
+wry = { version = "0.58.2", features = ["devtools"] }
+
+[build-dependencies]
+winresource = "0.1.34"

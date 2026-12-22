@@ -1,0 +1,16 @@
+[package]
+name = "francium-launcher"
+version = "1.0.0"
+edition = "2021"
+build = "src/build.rs"
+
+[[bin]]
+name = "Francium"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
