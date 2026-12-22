@@ -103,6 +103,21 @@
     const controls = {};
     let rows = null;
     let sites = null;
+    let grants = null;
+    const renderPermissions = saved => {
+      if (!changed(grants, saved)) return;
+      grants.replaceChildren();
+      if (!saved.length) grants.append(el("p", "setting-help", "No saved site permissions."));
+      for (const { origin, allow } of saved) {
+        const row = el("div", "exception permission");
+        const copy = el("div", "setting-copy");
+        copy.append(el("span", "row-title", origin),
+          el("span", "row-sub", `Notifications · ${allow ? "Allowed" : "Blocked"}`));
+        row.append(copy,
+          button("pill", "", "Remove", () => send("remove-permission", { origin })));
+        grants.append(row);
+      }
+    };
     const renderSites = origins => {
       if (!changed(sites, origins)) return;
       sites.replaceChildren();
@@ -161,6 +176,8 @@
       if (title.startsWith("Privacy")) {
         sites = el("div", "exception-list");
         group.append(el("h4", "", "Sites with blocking turned off"), sites);
+        grants = el("div", "exception-list");
+        group.append(el("h4", "", "Saved site permissions"), grants);
       }
     }
     const foot = el("footer", "card-foot");
@@ -171,16 +188,17 @@
     node.append(body, foot);
     return {
       node,
-      update: (settings, exceptions) => {
+      update: (settings, exceptions, permissions) => {
         for (const [key, apply] of Object.entries(controls)) apply(settings[key]);
         renderSites(exceptions);
+        renderPermissions(permissions);
       }
     };
   };
 
-  window.showFranciumSettings = (settings, exceptions) => {
+  window.showFranciumSettings = (settings, exceptions, permissions) => {
     views.settings ||= buildSettings();
-    views.settings.update(settings, exceptions || []);
+    views.settings.update(settings, exceptions || [], permissions || []);
     showCard("settings");
   };
 

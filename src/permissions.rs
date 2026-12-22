@@ -25,6 +25,25 @@ impl Permissions {
             .insert(origin.to_string(), allow);
     }
 
+    pub fn forget(&mut self, name: &str, origin: &str) {
+        if let Some(origins) = self.decisions.get_mut(name) {
+            origins.remove(origin);
+            if origins.is_empty() {
+                self.decisions.remove(name);
+            }
+        }
+    }
+
+    /// Saved answers for one permission, ordered by origin.
+    pub fn saved(&self, name: &str) -> Vec<(&str, bool)> {
+        self.decisions
+            .get(name)
+            .into_iter()
+            .flatten()
+            .map(|(origin, allow)| (origin.as_str(), *allow))
+            .collect()
+    }
+
     pub fn to_value(&self) -> Value {
         let names: BTreeMap<&str, BTreeMap<&str, &str>> = self
             .decisions
@@ -81,6 +100,15 @@ mod tests {
             Some(false)
         );
         assert_eq!(loaded.decision("notifications", "https://c.example"), None);
+        let mut edited = loaded.clone();
+        edited.forget("notifications", "https://a.example");
+        assert_eq!(edited.decision("notifications", "https://a.example"), None);
+        assert_eq!(
+            edited.saved("notifications"),
+            [("https://b.example", false)]
+        );
+        edited.forget("notifications", "https://b.example");
+        assert_eq!(edited, Permissions::default());
         let junk = json!({"notifications": {"https://a.example": "yes", "x": "allow"}});
         assert_eq!(Permissions::from_value(&junk), Permissions::default());
     }

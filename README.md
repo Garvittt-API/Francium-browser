@@ -125,7 +125,7 @@ Most modern browsers are powerful, massive, and full of background services. Fra
 | Downloads | Works | No pause or resume; no malware or reputation scan |
 | Warning for programs and scripts | Works | `.exe .msi .bat .cmd .com .scr .ps1 .vbs .js .jar .reg`; Esc discards |
 | Camera, microphone, location, clipboard read | Works | WebView2 native prompts; no custom handling |
-| Notifications | Partly verified | Francium asks (Allow once / on this site / Block); the permission is granted, but that a toast appears on screen is not verified |
+| Notifications | Partly verified | Francium asks (Allow once / on this site / Block); saved answers are listed in Settings → Privacy; that a toast appears on screen is not verified |
 | PDF files | Works | Open in the built-in viewer, which has Save and Print |
 | Error page | Works for connection errors | Unknown host, refused, unreachable, timeout, offline; certificate and HTTP errors use the engine's pages |
 
@@ -272,8 +272,12 @@ Francium is intentionally minimal and uses WebView2 rather than a patched Chromi
 - **Downloads** — No pause or resume. Quitting interrupts running downloads. Closing a
   tab keeps its page hidden until that tab's downloads finish.
 - **Permissions** — Camera, microphone, location and clipboard use WebView2's own prompts.
-  Only notifications are asked by Francium; there is no screen to change a saved answer
-  yet (edit or delete `permissions.json`).
+  Only notifications are asked by Francium.
+- **Notification display** — The permission is granted, but that a notification actually
+  appears on screen has not been visually confirmed.
+- **Saved permission answers** — Settings → Privacy lists saved notification answers and
+  can remove them (the site is asked again after a reload). An answer cannot be edited in
+  place, and camera, microphone, location and clipboard are not listed.
 - **Shield exceptions** — They cover ad, tracker and cookie-banner blocking. Fingerprint
   noise stays on.
 

@@ -1489,6 +1489,12 @@ impl Browser {
                 self.set_site_exception(&text("origin"), enabled)?;
             }
             "remove-site-exception" => self.set_site_exception(&text("origin"), false)?,
+            "remove-permission" => {
+                let mut permissions = self.permissions.clone();
+                permissions.forget("notifications", &text("origin"));
+                save_json_file(&self.permissions_file, &permissions.to_value())?;
+                self.permissions = permissions;
+            }
             "download-open-folder" => {
                 let requested = message["path"].as_str().map(PathBuf::from);
                 // Only paths that Francium itself recorded may be revealed.
@@ -1932,8 +1938,8 @@ impl Browser {
         let mut script = format!("window.updateState({state});");
         match panel {
             "settings" => script.push_str(&format!(
-                "window.showFranciumSettings({},{});",
-                state["settings"], state["exceptions"]
+                "window.showFranciumSettings({},{},{});",
+                state["settings"], state["exceptions"], state["permissions"]
             )),
             "downloads" => script.push_str(&format!(
                 "window.showFranciumDownloads({});",
@@ -2026,6 +2032,12 @@ impl Browser {
             "site_paused": web_origin(&active.url)
                 .is_some_and(|origin| self.exceptions.contains(&origin)),
             "exceptions": self.exceptions.origins(),
+            "permissions": self
+                .permissions
+                .saved("notifications")
+                .into_iter()
+                .map(|(origin, allow)| json!({"origin": origin, "allow": allow}))
+                .collect::<Vec<_>>(),
             "prompt": self.prompt_value(),
             "compact_mode": self.compact_mode,
             "find_open": self.find_open,

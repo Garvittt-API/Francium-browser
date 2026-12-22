@@ -566,6 +566,21 @@ try {
     Check 'a saved site is granted without asking' ((State 'prompt') -eq $null -and (Page-Js 'Notification.permission') -eq 'granted') (Page-Js 'Notification.permission')
     Shot '29-notification-granted'
 
+    $row = "document.querySelector('.permission .row-title')"
+    Click '#settings'
+    Check 'settings lists the saved permission' (Wait-Until { (Js "$row`?.textContent") -eq 'https://permission.site' })
+    [void](Js "document.querySelector('.permission button').scrollIntoView({block:'center'})")
+    Start-Sleep -Milliseconds 500
+    Shot '29b-settings-permissions'
+    Click '.permission button'
+    Check 'Remove deletes the saved permission' (Wait-Until { -not (Read-Data 'permissions.json').notifications.'https://permission.site' })
+    Check 'the list shows its empty state' (Wait-Until { (Js "document.body.textContent.includes('No saved site permissions.')") -and -not (Js "!!$row") })
+    Press @(0x1B)
+    Click $reload; Start-Sleep -Seconds 3
+    Click-Page $button
+    Check 'a removed site is asked again' (Wait-Until { (State 'prompt.type') -eq 'permission' })
+    Press @(0x1B)
+
     foreach ($name in 'camera', 'microphone', 'location', 'read-text') {
         Click $reload; Start-Sleep -Seconds 3
         Click-Page "#$name"
