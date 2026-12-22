@@ -11,32 +11,25 @@
   <header id="toolbar">
     <div id="tabs" role="tablist" aria-label="Tabs"></div>
     <div id="nav">
-      <button class="navbtn" id="back" title="Back" aria-label="Back"><span aria-hidden="true">‹</span></button>
-      <button class="navbtn" id="forward" title="Forward" aria-label="Forward"><span aria-hidden="true">›</span></button>
-      <button class="navbtn" id="reload" title="Reload" aria-label="Reload"><span aria-hidden="true">⟳</span></button>
-      <button class="navbtn" id="home" title="Home" aria-label="Home"><span aria-hidden="true">⌂</span></button>
+      <button class="navbtn" id="back" data-tooltip="Back" aria-label="Back"><span aria-hidden="true">‹</span></button>
+      <button class="navbtn" id="forward" data-tooltip="Forward" aria-label="Forward"><span aria-hidden="true">›</span></button>
+      <button class="navbtn" id="reload" data-tooltip="Reload" aria-label="Reload"><span aria-hidden="true">⟳</span></button>
+      <button class="navbtn" id="home" data-tooltip="Home" aria-label="Home"><span aria-hidden="true">⌂</span></button>
       <input id="address" autocomplete="off" spellcheck="false" readonly placeholder="Search or enter an address">
-      <button class="navbtn shield" id="shield" title="Privacy shield" aria-label="Privacy shield" aria-expanded="false">
+      <button class="navbtn shield" id="shield" data-tooltip="Privacy shield" aria-label="Privacy shield" aria-expanded="false">
         <svg aria-hidden="true" viewBox="0 0 18 18"><path d="M9 1.5 15.5 4v4.8c0 3.2-2.2 6.1-6.5 7.7-4.3-1.6-6.5-4.5-6.5-7.7V4L9 1.5Z"/></svg>
         <small id="shield-count" hidden>0</small>
       </button>
-      <button class="navbtn optional" id="bookmark" title="Bookmark this page" aria-label="Bookmark this page" aria-pressed="false">
-        <svg aria-hidden="true" viewBox="0 0 18 18"><path d="m9 2 2.1 4.3 4.7.7-3.4 3.3.8 4.7L9 12.8l-4.2 2.2.8-4.7-3.4-3.3 4.7-.7L9 2Z"/></svg>
-      </button>
-      <button class="navbtn optional" id="library" title="Bookmarks and history" aria-label="Bookmarks and history">
-        <svg aria-hidden="true" viewBox="0 0 18 18"><path d="M3 3.5h12v11H3zM6 6h6M6 9h6M6 12h4"/></svg>
-      </button>
-      <button class="navbtn optional" id="downloads" title="Downloads" aria-label="Downloads">
+      <button class="navbtn" id="downloads" data-tooltip="Downloads" aria-label="Downloads">
         <svg aria-hidden="true" viewBox="0 0 18 18"><path d="M9 2v9m-4-4 4 4 4-4M3 15h12"/></svg>
       </button>
-      <button class="navbtn optional" id="reader" title="Reader mode" aria-label="Reader mode" aria-pressed="false">
-        <svg aria-hidden="true" viewBox="0 0 18 18"><path d="M3 3.5h12v11H3zM6 6.5h6M6 9h6M6 11.5h4"/></svg>
+      <button class="navbtn" id="sidebar-toggle" data-tooltip="Vertical tabs" aria-label="Vertical tabs" aria-pressed="false">
+        <svg aria-hidden="true" viewBox="0 0 18 18"><path d="M3 3.5h12v11H3zM7 3.5v11M9.5 6h3M9.5 9h3M9.5 12h2"/></svg>
       </button>
-      <button class="navbtn optional" id="focus-toggle" title="Focus mode" aria-label="Focus mode" aria-pressed="false">
-        <svg aria-hidden="true" viewBox="0 0 18 18"><path d="M6 2.5H3v3M12 2.5h3v3M6 15.5H3v-3M12 15.5h3v-3M7 7h4v4H7z"/></svg>
+      <button class="navbtn" id="more" data-tooltip="More" aria-label="More" aria-expanded="false">
+        <svg aria-hidden="true" viewBox="0 0 18 18"><circle cx="4" cy="9" r="1"/><circle cx="9" cy="9" r="1"/><circle cx="14" cy="9" r="1"/></svg>
       </button>
-      <button class="navbtn" id="settings" title="Settings" aria-label="Settings"><span aria-hidden="true">⚙</span></button>
-      <button class="navbtn devtools" id="devtools" title="Developer tools" aria-label="Developer tools"><span aria-hidden="true">›_‹</span></button>
+      <button class="navbtn" id="settings" data-tooltip="Settings" aria-label="Settings"><span aria-hidden="true">⚙</span></button>
     </div>
   </header>
   <section id="shield-popover" hidden role="dialog" aria-labelledby="shield-title">
@@ -54,16 +47,22 @@
       <button id="shield-settings" type="button">Settings</button>
     </footer>
   </section>
-  <section id="downloads-panel" hidden aria-label="Downloads">
-    <header><strong>Downloads</strong><button id="downloads-close" type="button">×</button></header>
-    <div id="download-list"></div>
+  <section id="more-menu" hidden aria-label="More browser actions">
+    <button data-command="new">New tab</button>
+    <button data-command="bookmark-toggle">Bookmark page</button>
+    <button data-command="library-open">Bookmarks &amp; history</button>
+    <button data-command="reader-toggle">Reader mode</button>
+    <button data-command="split-toggle">Split view</button>
+    <button data-command="focus-toggle">Focus mode</button>
+    <button data-command="sidebar-toggle">Vertical tabs / workspaces</button>
+    <button data-command="devtools">Developer tools</button>
   </section>
   <section id="findbar" hidden aria-label="Find in page">
     <input id="find-input" autocomplete="off" placeholder="Find in page">
     <span id="find-count" aria-live="polite"></span>
-    <button id="find-prev" type="button" title="Previous match" aria-label="Previous match">↑</button>
-    <button id="find-next" type="button" title="Next match" aria-label="Next match">↓</button>
-    <button id="find-close" type="button" title="Close find" aria-label="Close find">×</button>
+    <button id="find-prev" type="button" data-tooltip="Previous match" aria-label="Previous match">↑</button>
+    <button id="find-next" type="button" data-tooltip="Next match" aria-label="Next match">↓</button>
+    <button id="find-close" type="button" data-tooltip="Close find" aria-label="Close find">×</button>
   </section>
   <span id="zoom-chip" hidden aria-live="polite"></span>
   <script>

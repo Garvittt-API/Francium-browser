@@ -3,10 +3,9 @@
   const address = document.getElementById("address");
   const tabs = document.getElementById("tabs");
   const settingsButton = document.getElementById("settings");
-  const bookmarkButton = document.getElementById("bookmark");
-  const libraryButton = document.getElementById("library");
-  const readerButton = document.getElementById("reader");
-  const focusButton = document.getElementById("focus-toggle");
+  const sidebarButton = document.getElementById("sidebar-toggle");
+  const moreButton = document.getElementById("more");
+  const moreMenu = document.getElementById("more-menu");
   const shield = document.getElementById("shield");
   const shieldCount = document.getElementById("shield-count");
   const shieldPopover = document.getElementById("shield-popover");
@@ -20,8 +19,6 @@
   const findInput = document.getElementById("find-input");
   const findCount = document.getElementById("find-count");
   const zoomChip = document.getElementById("zoom-chip");
-  const downloadsPanel = document.getElementById("downloads-panel");
-  const downloadList = document.getElementById("download-list");
   let zoomTimer = 0;
   let latestState = null;
 
@@ -70,23 +67,13 @@
     const compactMode = Boolean(state.compact_mode);
     document.body.classList.toggle("compact-mode", compactMode);
     document.body.classList.toggle("focus-mode", Boolean(state.focus_mode));
+    document.body.classList.toggle("vertical-tabs", Boolean(state.vertical_tabs));
     if (compactMode) {
       closeShield();
     }
     updateShield(state.privacy, state.shield_active);
-    downloadList.replaceChildren();
-    for (const download of state.downloads || []) {
-      const row = document.createElement("div");
-      row.className = "download-row";
-      const name = document.createElement("strong");
-      name.textContent = download.filename;
-      const source = document.createElement("span");
-      source.textContent = download.url;
-      const status = document.createElement("span");
-      status.textContent = download.status;
-      row.append(name, source, status);
-      downloadList.append(row);
-    }
+    document.getElementById("back").disabled = !state.can_back;
+    document.getElementById("forward").disabled = !state.can_forward;
     tabs.replaceChildren();
     const workspaceTabs = state.tabs.filter(tab => tab.workspace === state.active_workspace);
     let displayedTabs = state.focus_mode
@@ -100,8 +87,9 @@
       const item = document.createElement("div");
       item.className = "tab" + (tab.id === state.active ? " active" : "") +
         (tab.hibernated ? " hibernated" : "") + (tab.dimmed ? " dimmed" : "");
-      if (tab.hibernated) item.title = `${tab.title || "New tab"} · Hibernated`;
-      else if (tab.group) item.title = `${tab.title || "New tab"} · ${tab.group}`;
+      item.dataset.tooltip = tab.hibernated
+        ? `${tab.title || "New tab"} · Hibernated`
+        : tab.group ? `${tab.title || "New tab"} · ${tab.group}` : "";
       item.setAttribute("role", "tab");
       item.setAttribute("aria-selected", tab.id === state.active ? "true" : "false");
       item.oncontextmenu = event => {
@@ -129,13 +117,13 @@
       const title = document.createElement("button");
       title.className = "tab-title";
       title.textContent = tab.title || "New tab";
-      title.title = tab.title || "New tab";
+      title.dataset.tooltip = tab.title || "New tab";
       title.onclick = () => post({ cmd: "switch", id: tab.id });
 
       const close = document.createElement("button");
       close.className = "close";
       close.textContent = "×";
-      close.title = "Close tab";
+      close.dataset.tooltip = "Close tab";
       close.onclick = event => {
         event.stopPropagation();
         post({ cmd: "close", id: tab.id });
@@ -146,24 +134,10 @@
     const add = document.createElement("button");
     add.id = "add";
     add.textContent = "+";
-    add.title = "New tab";
+    add.dataset.tooltip = "New tab";
     add.onclick = () => post({ cmd: "new" });
     tabs.append(add);
-    const sidebar = document.createElement("button");
-    sidebar.id = "sidebar-toggle";
-    sidebar.className = "tab-action";
-    sidebar.title = "Vertical tabs and workspaces";
-    sidebar.setAttribute("aria-label", sidebar.title);
-    sidebar.setAttribute("aria-pressed", String(Boolean(state.sidebar_pinned)));
-    sidebar.innerHTML = "<svg aria-hidden=\"true\" viewBox=\"0 0 18 18\"><path d=\"M3 3.5h12v11H3zM7 3.5v11M9.5 6h3M9.5 9h3M9.5 12h2\"/></svg>";
-    sidebar.onclick = () => {
-      post({ cmd: "overlay-open" });
-      post({ cmd: "sidebar-toggle" });
-    };
-    tabs.append(sidebar);
-    bookmarkButton.setAttribute("aria-pressed", String(Boolean(state.bookmark_active)));
-    readerButton.setAttribute("aria-pressed", String(Boolean(state.reader_mode)));
-    focusButton.setAttribute("aria-pressed", String(Boolean(state.focus_mode)));
+    sidebarButton.setAttribute("aria-pressed", String(Boolean(state.sidebar_pinned)));
     if (document.activeElement !== address) address.value = state.url || "";
   };
 
@@ -176,19 +150,34 @@
     post({ cmd: "overlay-open" });
     post({ cmd: "settings" });
   };
-  bookmarkButton.onclick = () => post({ cmd: "bookmark-toggle" });
-  libraryButton.onclick = () => {
+  sidebarButton.onclick = () => {
     post({ cmd: "overlay-open" });
-    post({ cmd: "library-open" });
+    post({ cmd: "sidebar-toggle" });
   };
-  readerButton.onclick = () => post({ cmd: "reader-toggle" });
-  focusButton.onclick = () => post({ cmd: "focus-toggle" });
-  document.getElementById("devtools").onclick = () => post({ cmd: "devtools" });
+  moreButton.onclick = () => {
+    const open = moreMenu.hidden;
+    moreMenu.hidden = !open;
+    moreButton.setAttribute("aria-expanded", String(open));
+  };
+  moreMenu.addEventListener("click", event => {
+    const button = event.target.closest("button[data-command]");
+    if (!button) return;
+    moreMenu.hidden = true;
+    moreButton.setAttribute("aria-expanded", "false");
+    const command = button.dataset.command;
+    if (command === "sidebar-toggle") post({ cmd: "overlay-open" });
+    if (command === "library-open") post({ cmd: "overlay-open" });
+    post({ cmd: command });
+  });
+  document.addEventListener("pointerdown", event => {
+    if (!moreButton.contains(event.target) && !moreMenu.contains(event.target)) {
+      moreMenu.hidden = true;
+      moreButton.setAttribute("aria-expanded", "false");
+    }
+  });
   document.getElementById("downloads").onclick = () => {
-    downloadsPanel.hidden = !downloadsPanel.hidden;
-  };
-  document.getElementById("downloads-close").onclick = () => {
-    downloadsPanel.hidden = true;
+    post({ cmd: "overlay-open" });
+    post({ cmd: "downloads-open" });
   };
 
   const closeFind = () => {

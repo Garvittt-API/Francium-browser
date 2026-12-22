@@ -14,6 +14,12 @@
         *{box-sizing:border-box}
         button,input,select{font:inherit;color:inherit}
         button{cursor:pointer}
+        [data-tooltip]{position:relative}
+        [data-tooltip]:hover:after,[data-tooltip]:focus-visible:after{
+          position:absolute;left:50%;top:calc(100% + 6px);z-index:20;
+          content:attr(data-tooltip);transform:translate(-50%,0);padding:5px 8px;
+          border-radius:7px;background:#24262b;color:#fff;box-shadow:0 8px 24px rgba(0,0,0,.25);
+          font-size:11.5px;white-space:nowrap;pointer-events:none}
         button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid #ff5a36;outline-offset:2px}
         #edge{position:fixed;inset:72px auto 0 0;width:7px;pointer-events:auto}
         #scrim{position:fixed;inset:72px 0 0;display:none;pointer-events:auto;z-index:1;
@@ -98,6 +104,30 @@
           z-index:4;pointer-events:auto;background:rgba(8,9,12,.55);backdrop-filter:blur(6px)}
         :host([data-mode="settings"]) #settings-layer{display:grid}
         :host([data-mode="settings"]) #drawer,:host([data-mode="settings"]) #edge{visibility:hidden}
+        #downloads-layer{position:fixed;inset:72px 0 0;display:none;place-items:center;padding:16px;
+          z-index:4;pointer-events:auto;background:rgba(8,9,12,.55);backdrop-filter:blur(6px)}
+        :host([data-mode="downloads"]) #downloads-layer{display:grid}
+        :host([data-mode="downloads"]) #drawer,:host([data-mode="downloads"]) #edge{visibility:hidden}
+        #downloads-card{width:min(460px,calc(100vw - 32px));max-height:calc(100vh - 104px);
+          overflow:auto;padding:18px 22px 14px;border:1px solid #e2e4e9;border-radius:14px;
+          background:#fff;color:#1a1d24;box-shadow:0 24px 64px rgba(0,0,0,.18)}
+        :host([data-dark="true"]) #downloads-card{background:#1e1f23;color:#eceef2;
+          border-color:rgba(255,255,255,.08);box-shadow:0 24px 64px rgba(0,0,0,.55)}
+        .downloads-head,.download-row,.downloads-foot{display:flex;align-items:center;gap:10px}
+        .downloads-head,.downloads-foot{justify-content:space-between}
+        .downloads-title{font-size:15px;font-weight:600}
+        #download-list{display:grid;margin-top:10px}
+        .download-row{min-height:54px;padding:9px 0;border-top:1px solid #eef0f4}
+        :host([data-dark="true"]) .download-row{border-color:rgba(255,255,255,.06)}
+        .download-copy{min-width:0;flex:1;display:grid;gap:3px}
+        .download-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
+        .download-source,.download-status{color:#6b7280;font-size:11px;overflow:hidden;text-overflow:ellipsis}
+        :host([data-dark="true"]) .download-source,:host([data-dark="true"]) .download-status{color:#9aa0ab}
+        .download-actions{display:flex;gap:6px}
+        .download-actions button,.downloads-foot button{height:30px;padding:0 9px;border:0;
+          border-radius:7px;background:rgba(90,100,120,.1)}
+        .empty-downloads{padding:28px 8px;color:#6b7280;text-align:center;font-size:12px}
+        :host([data-dark="true"]) .empty-downloads{color:#9aa0ab}
         #settings-card{width:min(440px,calc(100vw - 32px));max-height:calc(100vh - 32px);
           overflow:auto;padding:18px 22px 14px;border:1px solid #e2e4e9;border-radius:14px;
           background:#fff;color:#1a1d24;box-shadow:0 24px 64px rgba(0,0,0,.18);
@@ -141,18 +171,18 @@
       <aside id="drawer" aria-label="Francium browser panel">
         <div class="head">
           <span class="brand">Francium</span>
-          <button class="icon" id="pin" aria-label="Pin sidebar" title="Pin sidebar">
+          <button class="icon" id="pin" aria-label="Pin sidebar" data-tooltip="Pin sidebar">
             <svg viewBox="0 0 20 20"><path d="M7 3h6l-1 5 3 3v1H5v-1l3-3-1-5Zm3 9v5"/></svg>
           </button>
-          <button class="icon" id="close" aria-label="Close panel" title="Close panel">
+          <button class="icon" id="close" aria-label="Close panel" data-tooltip="Close panel">
             <svg viewBox="0 0 20 20"><path d="m5 5 10 10M15 5 5 15"/></svg>
           </button>
         </div>
         <div id="workspace" class="workspace">
           <select id="workspaces" aria-label="Workspace"></select>
           <input id="workspace-name" class="workspace-name" placeholder="Workspace name" hidden>
-          <button id="create-workspace" title="Create workspace">+</button>
-          <button id="sleep-workspace" title="Hibernate this workspace">Sleep</button>
+          <button id="create-workspace" data-tooltip="Create workspace">+</button>
+          <button id="sleep-workspace" data-tooltip="Hibernate this workspace">Sleep</button>
         </div>
         <input id="tab-search" class="search" type="search" placeholder="Filter tabs">
         <div id="tab-actions" class="toolbar">
@@ -185,7 +215,7 @@
         </div>
         <footer class="foot" id="summary">0 tabs · 0 hibernated</footer>
       </aside>
-      <div class="splitter" id="splitter" title="Drag to resize split view"></div>
+      <div class="splitter" id="splitter" data-tooltip="Drag to resize split view"></div>
       <div id="settings-layer">
         <main id="settings-card" role="dialog" aria-modal="true" aria-labelledby="settings-title">
           <div class="settings-head">
@@ -213,9 +243,26 @@
             <span class="setting-help">Block insecure HTTP navigation</span></div>
             <button class="setting-switch" id="strict_https" role="switch" aria-checked="false"
               aria-label="Strict HTTPS"></button></div>
+          <div class="setting-row"><div class="setting-copy"><span class="setting-name">Vertical tabs</span>
+            <span class="setting-help">Use the vertical tabs and workspaces sidebar</span></div>
+            <button class="setting-switch" id="vertical_tabs" role="switch" aria-checked="false"
+              aria-label="Vertical tabs"></button></div>
           <div class="settings-foot">
             <span class="settings-note">Saved automatically · Rules run locally. Page scripts can bypass JS request blocking.</span>
             <button class="settings-reset" id="reset-settings">Reset defaults</button>
+          </div>
+        </main>
+      </div>
+      <div id="downloads-layer">
+        <main id="downloads-card" role="dialog" aria-modal="true" aria-labelledby="downloads-title">
+          <div class="downloads-head">
+            <strong class="downloads-title" id="downloads-title">Downloads</strong>
+            <button class="icon" id="downloads-close" aria-label="Close downloads">×</button>
+          </div>
+          <div id="download-list"></div>
+          <div class="downloads-foot">
+            <span class="download-status">Local download metadata · last 50</span>
+            <button id="downloads-clear" type="button">Clear list</button>
           </div>
         </main>
       </div>`;
@@ -227,6 +274,7 @@
     const drawer = root.getElementById("drawer");
     const tabsNode = root.getElementById("tabs");
     const entriesNode = root.getElementById("entries");
+    const downloadList = root.getElementById("download-list");
     const tabSearch = root.getElementById("tab-search");
     const librarySearch = root.getElementById("library-search");
     const context = root.getElementById("context");
@@ -314,7 +362,13 @@
         .split(",").map(tag => tag.trim()).filter(Boolean).slice(0, 20);
       post({ cmd: "bookmark-add", tags });
     };
-    const settingKeys = ["block_ads_trackers", "hide_cookie_banners", "fingerprint_noise", "strict_https"];
+    const settingKeys = [
+      "block_ads_trackers",
+      "hide_cookie_banners",
+      "fingerprint_noise",
+      "strict_https",
+      "vertical_tabs"
+    ];
     for (const key of settingKeys) {
       root.getElementById(key).onclick = event => {
         const control = event.currentTarget;
@@ -326,6 +380,8 @@
     root.getElementById("setting-hibernate").onchange = event =>
       post({ cmd: "setting", key: "tab_hibernate_minutes", value: Number(event.target.value) });
     root.getElementById("settings-close").onclick = () => post({ cmd: "panel-close" });
+    root.getElementById("downloads-close").onclick = () => post({ cmd: "panel-close" });
+    root.getElementById("downloads-clear").onclick = () => post({ cmd: "downloads-clear" });
     root.getElementById("settings-layer").onclick = event => {
       if (event.target.id === "settings-layer") post({ cmd: "panel-close" });
     };
@@ -335,7 +391,8 @@
         hide_cookie_banners: true,
         fingerprint_noise: true,
         tab_hibernate_minutes: 15,
-        strict_https: false
+        strict_https: false,
+        vertical_tabs: false
       };
       for (const [key, value] of Object.entries(defaults)) post({ cmd: "setting", key, value });
     };
@@ -425,7 +482,7 @@
         const name = document.createElement("button");
         name.className = "name";
         name.textContent = `${tab.title || "New tab"}${tab.group ? ` · ${tab.group}` : ""}`;
-        name.title = `${tab.title || "New tab"}${tab.hibernated ? " · Hibernated" : ""}`;
+        name.dataset.tooltip = `${tab.title || "New tab"}${tab.hibernated ? " · Hibernated" : ""}`;
         name.onclick = () => post({ cmd: "switch", id: tab.id });
         name.oncontextmenu = event => {
           event.preventDefault();
@@ -437,7 +494,7 @@
         const close = document.createElement("button");
         close.className = "small";
         close.textContent = "×";
-        close.title = "Close tab";
+        close.dataset.tooltip = "Close tab";
         close.onclick = () => post({ cmd: "close", id: tab.id });
         row.append(favicon, name, status, close);
         tabsNode.append(row);
@@ -467,7 +524,7 @@
         const name = document.createElement("span");
         name.className = "name";
         name.textContent = entry.title || entry.url;
-        name.title = `${entry.title || ""} ${entry.url}`;
+        name.dataset.tooltip = `${entry.title || ""} ${entry.url}`;
         row.append(name);
         if (libraryKind === "bookmarks") {
           const remove = document.createElement("button");
@@ -475,8 +532,51 @@
           remove.dataset.action = "remove";
           remove.dataset.index = index;
           remove.textContent = "×";
-          remove.title = "Remove bookmark";
+          remove.dataset.tooltip = "Remove bookmark";
           row.append(remove);
+        }
+
+        function renderDownloads() {
+          if (!panelState) return;
+          downloadList.replaceChildren();
+          const downloads = panelState.downloads || [];
+          if (!downloads.length) {
+            const empty = document.createElement("div");
+            empty.className = "empty-downloads";
+            empty.textContent = "No downloads yet";
+            downloadList.append(empty);
+            return;
+          }
+          for (const download of downloads) {
+            const row = document.createElement("div");
+            row.className = "download-row";
+            const copy = document.createElement("div");
+            copy.className = "download-copy";
+            const name = document.createElement("span");
+            name.className = "download-name";
+            name.textContent = download.filename;
+            const source = document.createElement("span");
+            source.className = "download-source";
+            source.textContent = download.url;
+            const status = document.createElement("span");
+            status.className = "download-status";
+            status.textContent = download.status;
+            copy.append(name, source, status);
+            const actions = document.createElement("div");
+            actions.className = "download-actions";
+            if (download.path) {
+              const open = document.createElement("button");
+              open.textContent = "Open folder";
+              open.onclick = () => post({ cmd: "download-open-folder", path: download.path });
+              actions.append(open);
+            }
+            const remove = document.createElement("button");
+            remove.textContent = "Remove";
+            remove.onclick = () => post({ cmd: "download-remove", url: download.url });
+            actions.append(remove);
+            row.append(copy, actions);
+            downloadList.append(row);
+          }
         }
         entriesNode.append(row);
       }
@@ -520,6 +620,7 @@
       context.dataset.tab = state.context_tab || "";
       renderTabs();
       if (state.mode === "library") renderLibrary();
+      if (state.mode === "downloads") renderDownloads();
     };
     window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", event => {
       host.dataset.dark = String(event.matches);

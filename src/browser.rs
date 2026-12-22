@@ -229,6 +229,7 @@ struct Settings {
     fingerprint_noise: bool,
     tab_hibernate_minutes: u64,
     strict_https: bool,
+    vertical_tabs: bool,
 }
 
 impl Default for Settings {
@@ -239,6 +240,7 @@ impl Default for Settings {
             fingerprint_noise: true,
             tab_hibernate_minutes: 15,
             strict_https: false,
+            vertical_tabs: false,
         }
     }
 }
@@ -826,8 +828,27 @@ impl Browser {
             }
             "panel-close" => self.close_settings(window)?,
             "library-open" => {
+                self.open_overlay(window)?;
                 self.panel_mode = "library".to_string();
                 self.sidebar_pinned = true;
+            }
+            "downloads-open" => {
+                self.open_overlay(window)?;
+                self.panel_mode = "downloads".to_string();
+                self.sidebar_pinned = true;
+            }
+            "downloads-clear" => {
+                self.downloads.clear();
+                self.save_downloads()?;
+            }
+            "download-remove" => {
+                let url = message["url"].as_str().unwrap_or_default();
+                self.downloads.retain(|download| download.url != url);
+                self.save_downloads()?;
+            }
+            "download-open-folder" => {
+                let path = message["path"].as_str().unwrap_or_default();
+                open_download_folder(path)?;
             }
             "tab-menu" => {
                 if let Some(id) = message["id"].as_u64()
@@ -1388,6 +1409,16 @@ impl Browser {
         }
         let active = self.active_tab()?;
         let now = Instant::now();
+        let can_back = active
+            .webview
+            .as_ref()
+            .and_then(|webview| webview.can_go_back().ok())
+            .unwrap_or(false);
+        let can_forward = active
+            .webview
+            .as_ref()
+            .and_then(|webview| webview.can_go_forward().ok())
+            .unwrap_or(false);
         let state = json!({
             "active": self.active_id,
             "url": active.url,
@@ -1395,12 +1426,15 @@ impl Browser {
             "shield_active": self.settings.block_ads_trackers,
             "compact_mode": self.compact_mode,
             "focus_mode": self.focus_mode,
+            "vertical_tabs": self.settings.vertical_tabs,
             "sidebar_pinned": self.sidebar_pinned,
             "active_workspace": self.groups.active_workspace,
             "workspaces": self.groups.workspaces,
             "bookmark_active": self.bookmarks.iter().any(|bookmark| bookmark.url == active.url),
             "reader_mode": active.reader_mode,
             "split": self.split_view.is_some(),
+            "can_back": can_back,
+            "can_forward": can_forward,
             "downloads": self.downloads.iter().rev().take(50).map(|entry| json!({
                 "filename": entry.filename,
                 "url": entry.url,
@@ -1552,6 +1586,12 @@ impl Browser {
             "current_title": active.map(|tab| tab.title.as_str()).unwrap_or(""),
             "bookmarks": bookmarks,
             "history": history,
+            "downloads": self.downloads.iter().rev().take(50).map(|download| json!({
+                "filename": download.filename,
+                "url": download.url,
+                "status": download.status,
+                "path": download.path.as_ref().map(|path| path.to_string_lossy()),
+            })).collect::<Vec<_>>(),
             "tabs": self.tabs.iter().map(|tab| json!({
                 "id": tab.id,
                 "title": tab.title,
@@ -2033,6 +2073,17 @@ fn save_downloads(path: &Path, downloads: &[DownloadEntry]) -> Result<(), String
     save_json_file(path, &json!({"downloads": entries}))
 }
 
+fn open_download_folder(path: &str) -> Result<(), String> {
+    let path = Path::new(path);
+    let folder = path.parent().unwrap_or(path);
+    std::process::Command::new("explorer.exe")
+        .arg(format!("/select,{path}", path = path.display()))
+        .spawn()
+        .map_err(|error| format!("Cannot open download folder: {error}"))?;
+    let _ = folder;
+    Ok(())
+}
+
 fn is_dangerous_download(filename: &str) -> bool {
     let extension = Path::new(filename)
         .extension()
@@ -2175,6 +2226,7 @@ fn settings_ui_value(settings: &Settings) -> Value {
         "fingerprint_noise": settings.fingerprint_noise,
         "tab_hibernate_minutes": settings.tab_hibernate_minutes,
         "strict_https": settings.strict_https,
+        "vertical_tabs": settings.vertical_tabs,
     })
 }
 
@@ -2206,6 +2258,11 @@ fn updated_settings(current: &Settings, key: &str, value: &Value) -> Result<Sett
             settings.strict_https = value
                 .as_bool()
                 .ok_or_else(|| "strict_https must be a boolean.".to_string())?;
+        }
+        "vertical_tabs" => {
+            settings.vertical_tabs = value
+                .as_bool()
+                .ok_or_else(|| "vertical_tabs must be a boolean.".to_string())?;
         }
         _ => return Err(format!("Unknown setting: {key}")),
     }
@@ -2257,6 +2314,7 @@ fn load_settings(path: &Path) -> Result<Settings, String> {
             },
         },
         strict_https: setting_bool(&value, "strict_https", false)?,
+        vertical_tabs: setting_bool(&value, "vertical_tabs", false)?,
     })
 }
 
@@ -2473,6 +2531,7 @@ fn save_settings(path: &Path, settings: &Settings) -> Result<(), String> {
         "fingerprint_noise": settings.fingerprint_noise,
         "tab_hibernate_minutes": settings.tab_hibernate_minutes,
         "strict_https": settings.strict_https,
+        "vertical_tabs": settings.vertical_tabs,
     }))
     .map_err(|error| format!("Cannot serialize settings: {error}"))?;
     fs::write(path, content).map_err(|error| format!("Cannot save {}: {error}", path.display()))
@@ -2718,6 +2777,23 @@ mod tests {
         );
         assert!(updated_settings(&defaults, "unknown", &json!(true)).is_err());
         assert_eq!(settings_ui_value(&defaults)["tab_hibernate_minutes"], 15);
+        assert_eq!(settings_ui_value(&defaults)["vertical_tabs"], false);
+        let updated = updated_settings(&defaults, "vertical_tabs", &json!(true)).unwrap();
+        assert!(updated.vertical_tabs);
+    }
+
+    #[test]
+    fn vertical_tabs_setting_serializes_and_loads() {
+        let path =
+            std::env::temp_dir().join(format!("francium-settings-{}.json", std::process::id()));
+        let settings = Settings {
+            vertical_tabs: true,
+            ..Settings::default()
+        };
+        save_settings(&path, &settings).unwrap();
+        let loaded = load_settings(&path).unwrap();
+        fs::remove_file(path).unwrap();
+        assert!(loaded.vertical_tabs);
     }
 
     #[test]

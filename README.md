@@ -13,9 +13,9 @@
 [![Rust](https://img.shields.io/badge/built%20with-Rust-000000?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Engine](https://img.shields.io/badge/engine-WebView2-4F8CFF?style=flat-square)](https://learn.microsoft.com/microsoft-edge/webview2/)
 [![Telemetry](https://img.shields.io/badge/telemetry-zero-2ea44f?style=flat-square)](#privacy--features)
-[![Tests](https://img.shields.io/badge/tests-17%20passing-2ea44f?style=flat-square)](#verification)
+[![Tests](https://img.shields.io/badge/tests-21%20passing-2ea44f?style=flat-square)](#verification)
 
-[**Download Installer**](https://github.com/Garvittt-API/francium/releases/latest) · [**Portable Zip**](https://github.com/Garvittt-API/francium/releases/latest) · [**Build from Source**](#build-from-source) · [**Privacy & Settings**](#privacy--features)
+[**Download Installer**](https://github.com/Garvittt-API/Francium-browser/releases/latest) · [**Portable Zip**](https://github.com/Garvittt-API/Francium-browser/releases/latest) · [**Build from Source**](#build-from-source) · [**Privacy & Settings**](#privacy--features)
 
 </div>
 
@@ -118,6 +118,7 @@ All privacy features are **local**. There is no telemetry, no background network
 | `fingerprint_noise` | `true` | Adds subtle deterministic noise to Canvas, Audio, `hardwareConcurrency`, `deviceMemory`. Does not spoof User-Agent or timezone. |
 | `tab_hibernate_minutes` | `15` | Background tabs idle longer than this are hibernated (reloads URL on wake). Options: `5` / `15` / `30` / never. |
 | `strict_https` | `false` | When `true`, blocks `http://` navigation with a local block page instead of loading. |
+| `vertical_tabs` | `false` | When `true`, the horizontal tab strip is hidden and the vertical tabs/workspaces sidebar is the primary tab UI. |
 
 > Changing a setting takes effect on the next page load; the JSON file is written automatically.
 
@@ -127,7 +128,7 @@ All privacy features are **local**. There is no telemetry, no background network
 
 ### Option 1 — Windows Installer (Recommended)
 
-1. Download `Francium-Setup-v0.1.0-win-x64.exe` from [GitHub Releases](https://github.com/Garvittt-API/francium/releases/latest).
+1. Download `Francium-Setup-v0.1.0-win-x64.exe` from [GitHub Releases](https://github.com/Garvittt-API/Francium-browser/releases/latest).
 2. Run the installer. It installs per-user to `%LOCALAPPDATA%\Programs\Francium` and creates a Start Menu shortcut.
 3. Optional: choose desktop shortcut and launch-after-install in the installer.
 4. Uninstall via Windows Settings → Apps. User data in `%LOCALAPPDATA%\Francium` is preserved unless you explicitly remove it.
@@ -136,7 +137,7 @@ All privacy features are **local**. There is no telemetry, no background network
 
 ### Option 2 — Portable Zip
 
-1. Download `Francium-v0.1.0-win-x64.zip` from [GitHub Releases](https://github.com/Garvittt-API/francium/releases/latest).
+1. Download `Francium-v0.1.0-win-x64.zip` from [GitHub Releases](https://github.com/Garvittt-API/Francium-browser/releases/latest).
 2. Extract anywhere.
 3. Run `Francium.exe`.
 
@@ -163,15 +164,15 @@ SHA-256: D8E234F4D8F3B1D0FBF6D7DA9BD0D012AE620BB4A715258048104F7E19EE6033
 ### Requirements
 
 - Windows 11 (64-bit)
-- Rust `1.75+` (`cargo` and `rustc` on PATH)
+- Rust `1.85+` (`cargo` and `rustc` on PATH)
 - WebView2 Runtime (pre-installed on Windows 11)
 - Optional, for installer build: [Inno Setup 6](https://jrsoftware.org/isinfo.php)
 
 ### Commands
 
 ```powershell
-git clone https://github.com/Garvittt-API/francium.git
-cd francium
+git clone https://github.com/Garvittt-API/Francium-browser.git
+cd Francium-browser
 
 # Format check, tests, and release build
 cargo fmt --check
@@ -250,7 +251,7 @@ Francium is intentionally minimal and uses WebView2 rather than a patched Chromi
 Current test and packaging baseline:
 
 - `cargo fmt --check` — passed
-- `cargo test` — **17/17 passed**
+- `cargo test` — **21/21 passed**
 - `.\build.ps1` — passed
 - `.\scripts\build-installer.ps1` — passed
 - `.\scripts\package.ps1` — passed (reproducible SHA-256 across repeated runs)
