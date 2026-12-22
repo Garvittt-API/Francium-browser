@@ -32,8 +32,9 @@
     return node;
   };
   const host = url => {
+    if (url.startsWith("data:")) return "this page";
     try {
-      return new URL(url).host || url;
+      return new URL(url.replace(/^blob:/, "")).host || url;
     } catch {
       return url;
     }

@@ -32,6 +32,29 @@ fn read_string(
     Ok(take_pwstr(value))
 }
 
+fn diag(tag: &str, operation: Option<&ICoreWebView2DownloadOperation>) {
+    use std::io::Write;
+    let mut line = tag.to_string();
+    if let Some(operation) = operation {
+        let mut state = COREWEBVIEW2_DOWNLOAD_STATE::default();
+        let mut reason = COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON::default();
+        let mut received = 0_i64;
+        unsafe {
+            let _ = operation.State(&mut state);
+            let _ = operation.InterruptReason(&mut reason);
+            let _ = operation.BytesReceived(&mut received);
+        }
+        line.push_str(&format!(" state={} reason={} received={received}", state.0, reason.0));
+    }
+    if let Ok(mut file) = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(std::env::temp_dir().join("francium-diag.txt"))
+    {
+        let _ = writeln!(file, "{line}");
+    }
+}
+
 struct Transfer {
     tab: u64,
     path: PathBuf,
@@ -85,6 +108,8 @@ impl Transfers {
 
     /// Answers the Keep or Discard question.
     pub fn answer(&self, id: u64, keep: bool) -> Result<(), String> {
+        let probe = self.active.borrow().get(&id).map(|t| t.operation.clone());
+        diag(&format!("answer {id} keep={keep}"), probe.as_ref());
         let question = self
             .active
             .borrow_mut()
@@ -96,6 +121,7 @@ impl Transfers {
         if let Some((args, deferral)) = question {
             unsafe { args.SetCancel(!keep).and_then(|()| deferral.Complete()) }
                 .map_err(|error| format!("Cannot resolve the download: {error}"))?;
+            diag(&format!("completed {id}"), probe.as_ref());
         }
         Ok(())
     }
@@ -182,6 +208,7 @@ impl Transfers {
                     let Some(operation) = operation else {
                         return Ok(());
                     };
+                    diag("state-changed", Some(&operation));
                     let mut state = COREWEBVIEW2_DOWNLOAD_STATE::default();
                     operation.State(&mut state)?;
                     let status = if state == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED {

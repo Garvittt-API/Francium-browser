@@ -372,11 +372,11 @@ try {
     Click '#more'
     Click '#more-menu [data-cmd="split-toggle"]'
     Test-Closed 'More > Split view'
-    Check 'split view shows two pages' (Wait-Until { (Get-Pages).Count -eq 2 }) "pages=$((Get-Pages).Count)"
+    Check 'split view shows two pages' (Wait-Until { @(Get-Pages).Count -eq 2 }) "pages=$(@(Get-Pages).Count)"
     Shot '13-split'
     Click '#more'
     Click '#more-menu [data-cmd="split-toggle"]'
-    Check 'split view closes' (Wait-Until { (Get-Pages).Count -eq 1 })
+    Check 'split view closes' (Wait-Until { @(Get-Pages).Count -eq 1 })
 
     # 5. Tab strip, context menu, find bar, keyboard.
     $count = [int](Js "document.querySelectorAll('.tab').length")
@@ -489,21 +489,26 @@ try {
     Click '[data-choice="keep"]'
     Check 'Keep saves the file' (Wait-Until { (Test-Path $bat) -and @(Downloads-Json | Where-Object { $_.filename -eq 'sample.bat' -and $_.status -eq 'done' }).Count -eq 1 } 15000) (((Downloads-Json) | ForEach-Object { "$($_.filename)=$($_.status)" }) -join ', ')
 
+    $results.Add("INFO  after Keep: $((Get-ChildItem $folder | ForEach-Object { "$($_.Name) $($_.Length)" }) -join ', ')")
+    Add-Link "'https://registry.npmjs.org/typescript/-/typescript-5.6.3.tgz'"
+    Click-Page '#dl'
+    Check 'a download with a known size records it' (Wait-Until { @(Downloads-Json | Where-Object { $_.filename -like 'typescript*' -and $_.status -eq 'done' -and $_.total -gt 0 }).Count -eq 1 } 60000)
+
     Add-Link "'https://codeload.github.com/torvalds/linux/zip/refs/heads/master'"
     Click-Page '#dl'
-    [void](Wait-Until { (State "downloads.some(d=>d.status==='downloading')") -eq $true } 30000)
+    [void](Wait-Until { [long](State "downloads.find(d=>d.filename.startsWith('linux'))?.received") -gt 0 } 120000)
     Click '#downloads'
     Start-Sleep -Seconds 2
-    $one = [long](State "downloads.find(d=>d.status==='downloading')?.received")
+    $one = [long](State "downloads.find(d=>d.filename.startsWith('linux'))?.received")
     Start-Sleep -Seconds 2
-    $two = [long](State "downloads.find(d=>d.status==='downloading')?.received")
+    $two = [long](State "downloads.find(d=>d.filename.startsWith('linux'))?.received")
     Check 'the panel reports progress' ($two -gt $one) "$one -> $two bytes"
     Shot '24-download-progress'
     Click '[data-action="cancel"]'
     Check 'Cancel stops the download' (Wait-Until { @(Downloads-Json | Where-Object { $_.status -eq 'cancelled' }).Count -eq 1 } 10000) (((Downloads-Json) | ForEach-Object { "$($_.filename)=$($_.status)" }) -join ', ')
-    $count = (Downloads-Json).Count
+    $count = @(Downloads-Json).Count
     Click '#downloads-card [data-action="remove"]'
-    Check 'Remove drops one entry' (Wait-Until { (Downloads-Json).Count -eq $count - 1 })
+    Check 'Remove drops one entry' (Wait-Until { @(Downloads-Json).Count -eq $count - 1 })
     Shot '25-downloads'
     Click '#downloads-card button[aria-label="Show in folder"]'
     $shellApp = New-Object -ComObject Shell.Application
@@ -515,11 +520,11 @@ try {
     Press @(0x1B)
 
     # 10. PDF.
-    $count = (Downloads-Json).Count
+    $count = @(Downloads-Json).Count
     Go 'https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf'
     Start-Sleep -Seconds 7
     Shot '26-pdf'
-    Check 'the PDF opens in the built-in viewer, not as a download' ((Downloads-Json).Count -eq $count -and (State 'url') -like '*dummy.pdf') "tab='$(Js "document.querySelector('.tab.active .tab-title')?.textContent")'"
+    Check 'the PDF opens in the built-in viewer, not as a download' (@(Downloads-Json).Count -eq $count -and (State 'url') -like '*dummy.pdf') "tab='$(Js "document.querySelector('.tab.active .tab-title')?.textContent")'"
 
     # 11. Error page.
     Go 'https://example.com' 'example.com'
@@ -592,6 +597,8 @@ finally {
         $errors = @($entries | Where-Object { $_ -match '^(page-)?error:' })
         Check 'ui.log has no errors' ($errors.Count -eq 0) (($errors | Select-Object -First 5) -join ' / ')
         Copy-Item $log (Join-Path $Shots 'ui.log') -Force
+        $diag = Join-Path ([IO.Path]::GetTempPath()) 'francium-diag.txt'
+        if (Test-Path $diag) { Copy-Item $diag $Shots -Force }
     }
     else { Check 'ui.log exists' $false }
     if ($process -and -not $process.HasExited) { Stop-Process -Id $process.Id -Force }
