@@ -889,9 +889,7 @@ impl Browser {
         if !self.pending_scripts.is_empty() {
             self.shell.focus().map_err(display_error)?;
             for script in std::mem::take(&mut self.pending_scripts) {
-                self.shell
-                    .evaluate_script(&script)
-                    .map_err(display_error)?;
+                self.shell.evaluate_script(&script).map_err(display_error)?;
             }
         } else if std::mem::take(&mut self.focus_page)
             && !self.panel.is_overlay()
@@ -1581,9 +1579,7 @@ impl Browser {
         if panel.is_empty() {
             script.push_str("window.closeFranciumOverlay();");
         }
-        self.shell
-            .evaluate_script(&script)
-            .map_err(display_error)?;
+        self.shell.evaluate_script(&script).map_err(display_error)?;
 
         let active = self.active_tab()?;
         if let Some(webview) = &active.webview

@@ -196,6 +196,14 @@ try {
         return $false
     } 30000
     Check 'toolbar started and rendered a tab' $found
+    if (-not $found) {
+        Start-Sleep -Seconds 5
+        Shot '98-late'
+        try { $results.Add('targets: ' + ((Invoke-WebRequest "http://127.0.0.1:$Port/json" -UseBasicParsing).Content -replace 'data:[^"]{80,}', 'data:...')) }
+        catch { $results.Add("devtools port: $($_.Exception.Message)") }
+        foreach ($child in Get-Children) { $results.Add("child visible=$($child.Visible) $($child.X),$($child.Y) $($child.W)x$($child.H)") }
+        $results.Add("webview processes: " + ((Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Select-Object -First 1).CommandLine))
+    }
     if (-not $found) { throw 'The toolbar WebView never became ready.' }
     $script:scale = [double](Js 'window.devicePixelRatio')
     Start-Sleep -Seconds 2
