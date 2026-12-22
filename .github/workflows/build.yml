@@ -16,7 +16,18 @@ jobs:
         with:
           components: rustfmt
       - uses: Swatinem/rust-cache@v2
+      - name: Temporary format report
+        shell: bash
+        run: |
+          cargo fmt
+          git -c core.autocrlf=false diff --ignore-space-at-eol -- src > fmt.patch
+          python scripts/ci-emit-tmp.py notice fmt fmt.patch
       - run: cargo fmt --check
+      - name: Temporary test report
+        shell: bash
+        run: |
+          cargo test 2>&1 | grep -v "^ *Compiling\|^ *Download" | head -c 40000 > test.txt || true
+          python scripts/ci-emit-tmp.py warning test test.txt
       - run: cargo test
       - name: Check UI scripts
         shell: pwsh
@@ -37,6 +48,18 @@ jobs:
           # The default runner screen is narrower than the browser window.
           Set-DisplayResolution -Width 1920 -Height 1080 -Force
           .\scripts\ui-smoke.ps1 -Shots "$PWD\shots"
+      - name: Temporary smoke report
+        if: always()
+        shell: bash
+        run: |
+          test -f shots/progress.txt && python scripts/ci-emit-tmp.py notice smoke shots/progress.txt
+          true
+      - name: Temporary screenshot sheet
+        if: always()
+        shell: bash
+        run: |
+          pip install -q pillow
+          python scripts/ci-sheet-tmp.py 01-start-dark,11-find,20-maximized,31-light sheeta
       - uses: actions/upload-artifact@v4
         if: always()
         with:

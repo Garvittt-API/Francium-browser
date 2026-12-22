@@ -18,6 +18,11 @@ use wry::{WebView, WebViewExtWindows};
 /// Width of the resize zone along each edge, in logical pixels.
 pub const RESIZE_BORDER: f64 = 6.0;
 
+/// The box at the top right that the shell keeps for the window buttons, in
+/// logical pixels.
+pub const CONTROLS_WIDTH: f64 = 148.0;
+pub const CONTROLS_HEIGHT: f64 = 44.0;
+
 const WM_GETMINMAXINFO: u32 = 0x0024;
 const WM_ERASEBKGND: u32 = 0x0014;
 const WM_NCCALCSIZE: u32 = 0x0083;
@@ -42,7 +47,6 @@ const SWP_NOACTIVATE: u32 = 0x0010;
 const SWP_FRAMECHANGED: u32 = 0x0020;
 const SWP_SHOWWINDOW: u32 = 0x0040;
 const HWND_TOP: isize = 0;
-const HWND_BOTTOM: isize = 1;
 
 const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
 const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
@@ -51,6 +55,7 @@ const DWMWCP_ROUND: i32 = 2;
 const MONITOR_DEFAULTTONEAREST: u32 = 2;
 const PS_SOLID: i32 = 0;
 const NULL_BRUSH: i32 = 5;
+const RGN_OR: i32 = 2;
 const SUBCLASS_ID: usize = 0x4652_414e;
 
 #[repr(C)]
@@ -133,6 +138,7 @@ unsafe extern "system" {
         ellipse_width: i32,
         ellipse_height: i32,
     ) -> isize;
+    fn CombineRgn(destination: isize, first: isize, second: isize, mode: i32) -> i32;
     fn CreateSolidBrush(color: u32) -> isize;
     fn CreatePen(style: i32, width: i32, color: u32) -> isize;
     fn GetStockObject(object: i32) -> isize;
@@ -379,37 +385,100 @@ pub fn set_frame(window: &Window, frame: Frame) {
     }
 }
 
-/// The shape of a child window, relative to its own top left corner.
+/// The parts of the full-window shell that paint and take clicks while no
+/// overlay is open: the rail (with the pinned tab column), the window buttons
+/// and, while finding, the find bar. Everything else belongs to the pages and
+/// the main window underneath. Sizes in and out are physical pixels, except
+/// `chrome_width`.
+pub fn shell_areas(
+    (width, height): (i32, i32),
+    scale: f64,
+    chrome_width: f64,
+    find_open: bool,
+    maximized: bool,
+) -> Vec<Rect> {
+    let px = |value: f64| (value * scale).round() as i32;
+    // The resize strip stays with the main window; maximised has none.
+    let edge = if maximized { 0 } else { px(RESIZE_BORDER) };
+    let controls_left = (width - px(CONTROLS_WIDTH)).max(0);
+    let mut areas = vec![
+        Rect {
+            left: edge,
+            top: edge,
+            right: px(chrome_width),
+            bottom: height - edge,
+        },
+        Rect {
+            left: controls_left,
+            top: edge,
+            right: width - edge,
+            bottom: px(CONTROLS_HEIGHT),
+        },
+    ];
+    if find_open {
+        // Matches `#findbar` in the stylesheet.
+        areas.push(Rect {
+            left: px(chrome_width + 8.0),
+            top: px(8.0),
+            right: controls_left,
+            bottom: px(52.0),
+        });
+    }
+    areas
+}
+
+/// The shape of a page window, relative to its own top left corner.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Region {
     pub hwnd: isize,
     pub area: Rect,
-    /// Zero for square corners.
     pub diameter: i32,
 }
 
-/// Clips a child window, or restores its full rectangle when `region` is `None`.
-pub fn set_region(webview: &WebView, region: Option<Region>) -> Result<(), String> {
-    let handle = match region {
-        // The right and bottom edges of a GDI region are exclusive.
-        Some(Region {
-            area, diameter: 0, ..
-        }) => unsafe { CreateRectRgn(area.left, area.top, area.right, area.bottom) },
-        Some(Region { area, diameter, .. }) => unsafe {
-            CreateRoundRectRgn(
-                area.left,
-                area.top,
-                area.right + 1,
-                area.bottom + 1,
-                diameter,
-                diameter,
-            )
-        },
-        None => 0,
+/// Rounds the corners of a page window.
+pub fn set_region(webview: &WebView, region: Region) -> Result<(), String> {
+    let Region { area, diameter, .. } = region;
+    // The right and bottom edges of a GDI region are exclusive.
+    let handle = unsafe {
+        CreateRoundRectRgn(
+            area.left,
+            area.top,
+            area.right + 1,
+            area.bottom + 1,
+            diameter,
+            diameter,
+        )
     };
-    if region.is_some() && handle == 0 {
+    if handle == 0 {
         return Err("Cannot create a window region.".to_string());
     }
+    assign_region(webview, handle)
+}
+
+/// Clips the shell to the union of `areas`, or to its full rectangle for `None`.
+pub fn set_shell_region(shell: &WebView, areas: Option<&[Rect]>) -> Result<(), String> {
+    let Some(areas) = areas else {
+        return assign_region(shell, 0);
+    };
+    let union = unsafe { CreateRectRgn(0, 0, 0, 0) };
+    if union == 0 {
+        return Err("Cannot create a window region.".to_string());
+    }
+    for area in areas {
+        unsafe {
+            let part = CreateRectRgn(area.left, area.top, area.right, area.bottom);
+            let combined = part != 0 && CombineRgn(union, union, part, RGN_OR) != 0;
+            DeleteObject(part);
+            if !combined {
+                DeleteObject(union);
+                return Err("Cannot combine window regions.".to_string());
+            }
+        }
+    }
+    assign_region(shell, union)
+}
+
+fn assign_region(webview: &WebView, handle: isize) -> Result<(), String> {
     // On success the window owns the region; otherwise it is still ours to free.
     if unsafe { SetWindowRgn(handle_of(webview), handle, 1) } == 0 {
         if handle != 0 {
@@ -424,18 +493,18 @@ pub fn handle_of(webview: &WebView) -> isize {
     webview.hwnd().0 as isize
 }
 
-/// Stacks the shell above the pages while it shows an overlay, below otherwise.
-pub fn set_z_order(shell: &WebView, top: bool) -> Result<(), String> {
+/// Keeps the shell above the pages, which wry creates at the top of the stack.
+pub fn raise(shell: &WebView) -> Result<(), String> {
     let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
-    let after = z_order_insert_after(top);
-    if unsafe { SetWindowPos(handle_of(shell), after, 0, 0, 0, 0, flags) } == 0 {
+    if unsafe { SetWindowPos(handle_of(shell), HWND_TOP, 0, 0, 0, 0, flags) } == 0 {
         return Err("Cannot change the toolbar WebView Z-order.".to_string());
     }
     Ok(())
 }
 
-fn z_order_insert_after(top: bool) -> isize {
-    if top { HWND_TOP } else { HWND_BOTTOM }
+/// The DPI scale of the monitor the window is on.
+pub fn scale_of(window: &Window) -> f64 {
+    f64::from(unsafe { GetDpiForWindow(window.hwnd()) }) / 96.0
 }
 
 #[cfg(test)]
@@ -494,10 +563,37 @@ mod tests {
         assert_eq!(clamp_to_work_area(proposed, work), work);
     }
 
+    fn rect(left: i32, top: i32, right: i32, bottom: i32) -> Rect {
+        Rect {
+            left,
+            top,
+            right,
+            bottom,
+        }
+    }
+
     #[test]
-    fn shell_z_order_uses_top_for_overlay_and_bottom_for_normal_state() {
-        assert_eq!(z_order_insert_after(true), HWND_TOP);
-        assert_eq!(z_order_insert_after(false), HWND_BOTTOM);
+    fn the_shell_covers_only_the_rail_and_the_window_buttons() {
+        assert_eq!(
+            shell_areas((1200, 800), 1.0, 58.0, false, false),
+            [rect(6, 6, 58, 794), rect(1052, 6, 1194, 44)]
+        );
+        assert_eq!(
+            shell_areas((1920, 1040), 1.0, 58.0, false, true),
+            [rect(0, 0, 58, 1040), rect(1772, 0, 1920, 44)]
+        );
+    }
+
+    #[test]
+    fn shell_areas_scale_with_dpi_and_include_the_find_bar() {
+        assert_eq!(
+            shell_areas((1800, 1200), 1.5, 58.0, true, false),
+            [
+                rect(9, 9, 87, 1191),
+                rect(1578, 9, 1791, 66),
+                rect(99, 12, 1578, 78)
+            ]
+        );
     }
 
     #[test]

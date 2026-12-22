@@ -109,7 +109,7 @@ Most modern browsers are powerful, massive, and full of background services. Fra
 
 ### UI & Theme
 - Frameless window: no title bar and no horizontal tab strip. Minimize, maximize and
-  close sit at the top of the rail
+  close sit at the top right of the window
 - A slim `58px` icon rail on the left; web pages float beside it with rounded corners
 - Move the window by dragging empty rail space (double-click to maximize); resize from
   any edge or corner

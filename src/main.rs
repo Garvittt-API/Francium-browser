@@ -88,7 +88,7 @@ fn run() -> Result<(), String> {
                 }
             }
             Event::WindowEvent {
-                event: WindowEvent::Resized(_),
+                event: WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. },
                 ..
             } => {
                 if let Err(error) = browser.resize(&window) {

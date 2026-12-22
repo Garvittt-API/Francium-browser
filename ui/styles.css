@@ -25,6 +25,8 @@
   --on-fg: #ffffff;
   --track: #c5cbd8;
   --scrim: rgba(0,0,0,.45);
+  --win-icon: #3a3f4a;
+  --win-hover: rgba(0,0,0,.06);
   --shadow: 0 22px 60px rgba(20,24,40,.22), 0 2px 8px rgba(20,24,40,.1);
   --shadow-soft: 0 4px 14px rgba(20,24,40,.08);
   font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
@@ -52,6 +54,8 @@
     --on-bg: #ffffff;
     --on-fg: #111111;
     --track: #383b44;
+    --win-icon: #c9cdd6;
+    --win-hover: rgba(255,255,255,.1);
     --shadow: 0 24px 64px rgba(0,0,0,.65), 0 2px 10px rgba(0,0,0,.4);
     --shadow-soft: 0 4px 16px rgba(0,0,0,.35);
   }
@@ -134,29 +138,32 @@ hr { height: 1px; margin: 5px 6px; border: 0; background: var(--line); }
 body.compact-mode .rail-btn:not(#rail-home):not(#rail-more) { display: none; }
 
 /* ---- Window controls ---------------------------------------------------- */
-#window-controls { display: flex; margin-bottom: 6px; }
-.win {
-  width: 18px; height: 24px; display: grid; place-items: center; padding: 0; border: 0;
-  border-radius: 7px; background: transparent; color: var(--muted);
+/* Over the page, so they carry a faint backing: a light icon must stay
+   readable on a white site in the dark theme. */
+.window-controls {
+  position: fixed; z-index: 55; top: 6px; right: 8px; display: flex; border-radius: 10px;
+  background: color-mix(in srgb, var(--base) 82%, transparent);
 }
-.win svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1.1; pointer-events: none; }
-.win:hover { background: var(--hover); color: var(--icon-hover); }
+.win {
+  width: 42px; height: 32px; display: grid; place-items: center; padding: 0; border: 0;
+  border-radius: 8px; background: transparent; color: var(--win-icon);
+}
+.win svg {
+  width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6;
+  stroke-linecap: round; stroke-linejoin: round; pointer-events: none;
+}
+.win:hover { background: var(--win-hover); }
 #win-close:hover { background: #e81123; color: #fff; }
 
 @media (max-height: 540px) {
   .rail-group { gap: 2px; }
   .rail-group + .rail-group { margin-top: 2px; }
   .rail-btn { width: 32px; height: 32px; flex-basis: 32px; }
-  #window-controls { margin-bottom: 0; }
 }
 
 /* ---- Find bar ----------------------------------------------------------- */
-/* While finding, the shell covers the window below the pages, so it paints the
-   frame itself. */
-#backdrop { display: none; position: fixed; inset: 0; background: var(--base); }
-body.find-open:not(.overlay-open) #backdrop { display: block; }
 #findbar {
-  position: fixed; z-index: 11; top: 8px; left: 66px; right: 8px; height: 44px; display: flex;
+  position: fixed; z-index: 11; top: 8px; left: 66px; right: 148px; height: 44px; display: flex;
   align-items: center; justify-content: flex-end; gap: 3px; padding: 0 8px; border: 1px solid var(--line);
   border-radius: 14px; background: var(--float);
 }
@@ -405,9 +412,9 @@ body.glass .popover, body.glass .card, body.glass #sidebar:not(.docked), body.gl
   text-overflow: ellipsis; opacity: 0; pointer-events: none; transition: opacity 120ms ease;
 }
 #tooltip.visible { opacity: 1; }
-/* The shell is only as wide as the rail, so a tip has to fit inside it. */
-body:not(.overlay-open):not(.pinned):not(.find-open) #tooltip {
-  max-width: 56px; padding: 2px 3px; border-radius: 6px; font-size: 9.5px; line-height: 12px;
+/* Without an overlay the shell is clipped to the rail, so a tip has to fit inside it. */
+body:not(.overlay-open):not(.pinned) #tooltip {
+  max-width: 50px; padding: 2px 3px; border-radius: 6px; font-size: 9.5px; line-height: 12px;
   white-space: normal; text-align: center;
 }
 #notice {
