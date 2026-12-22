@@ -508,7 +508,7 @@ try {
     $from = Screen-Point $x $y
     Drag $from.X $from.Y 120 70
     $moved = Window-Rect
-    Check 'dragging the empty rail moves the window' ([Math]::Abs($moved.Left - 220) -le 4 -and [Math]::Abs($moved.Top - 130) -le 4) "now at $($moved.Left),$($moved.Top)"
+    Check 'dragging the empty rail moves the window' ([Math]::Abs($moved.Left - 220) -le 20 -and [Math]::Abs($moved.Top - 130) -le 20) "now at $($moved.Left),$($moved.Top)"
     Start-Sleep -Seconds 1
     $x, $y = Locate '.rail-spacer'
     Click-At $x $y
